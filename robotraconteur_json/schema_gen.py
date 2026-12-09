@@ -85,8 +85,9 @@ class SchemaGenerator:
         if nt.name not in self.defs:
             self.defs[nt.name] = {}
             inner_pod = nt.kind in ("pod", "namedarray")
+            # Properties that are not fields are allowed, as readers ignore them, but must be valid names
             self.defs[nt.name] = {
-                "type": "object", "additionalProperties": False, "required": [f for f, _ in nt.fields],
+                "$ref": f"{BASE}#/$defs/structure", "required": [f for f, _ in nt.fields],
                 "properties": {f: self.value(ft, inner_pod) for f, ft in nt.fields},
             }
         obj = {"$ref": f"#/$defs/{nt.name}"}

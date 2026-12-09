@@ -17,7 +17,10 @@ CASES = [
     ("int32", 1.5, True),
     ("int32", True, True),
     ("uint8", -1, True),
-    ("int64", 5, True),
+    ("int64", 2**53, True),                        # plain integers only up to 2^53-1
+    ("int64", -2**53, True),
+    ("int64", 1.5, True),
+    ("uint64", -1, True),
     ("int64", "01", True),
     ("int64", "9223372036854775808", False),       # regex checks digits, not range
     ("uint64", "-1", True),
@@ -30,6 +33,8 @@ CASES = [
     ("double[*]", {"dims": [], "array": []}, True),
     ("double[2,2]", {"dims": [4], "array": [1, 2, 3, 4]}, True),
     ("string", 5, True),
+    ("string", "\ud800", False),                  # unpaired surrogate; JSON Schema cannot see it
+    ("string{string}", {"\udc00x": "a"}, False),
     ("double{string}", {"$a": 1}, True),
     ("double{string}", {"%41a": 1}, True),
     ("double{int32}", {"x": 1}, True),
@@ -46,7 +51,7 @@ CASES = [
     ("varvalue", {"$type": "varvalue", "$value": 1}, True),
     ("varvalue", {"$type": "$message", "$value": {}}, True),
     ("varvalue", {"$type": "double[]", "$value": ["x"]}, False),  # inner value is not typed by the schema
-    (POSE, {**POSE_OK, "extra": 1}, True),
+    (POSE, {**POSE_OK, "bad name": 1}, True),      # unknown fields must have valid names in the schema
     (POSE, {"orientation": POSE_OK["orientation"]}, True),
     (POSE, {**POSE_OK, "$meta": 1}, True),
     (f"{S3}.testpod2", None, True),

@@ -169,3 +169,90 @@ def test_schema_version(env):
             rrjson.loads(doc(bad))
     with pytest.raises(rrjson.CodecError):
         rrjson.loads('{"$schema": 1, "$type": "double", "$value": 2}')
+
+
+POSE = "com.robotraconteur.geometry.Pose"
+POSE_OK = {"orientation": {"w": 1.0, "x": 0.0, "y": 0.0, "z": 0.0}, "position": {"x": 0.5, "y": 0.0, "z": 1.0}}
+
+
+def test_unknown_fields_ignored(env):
+    # A document from a newer service definition, with fields this one does not have
+    newer = {**POSE_OK, "frame": "world", "covariance": [1, 2, {"$x": 1}]}
+    t = rrjson.parse_type(POSE)
+    assert env.codec.to_json(env.codec.from_json(newer, t), t) == POSE_OK
+    rrjson.type_validator(env.reg, t).validate({"$type": POSE, "$value": newer})
+    # Namedarrays too
+    nt = rrjson.parse_type(f"{TS3}.vector3")
+    v = {"x": 1.0, "y": 2.0, "z": 3.0, "w": 4.0}
+    assert env.codec.to_json(env.codec.from_json(v, nt), nt) == {"x": 1.0, "y": 2.0, "z": 3.0}
+    with pytest.raises(rrjson.CodecError, match="missing field"):
+        env.codec.from_json({"orientation": POSE_OK["orientation"], "frame": "world"}, t)
+
+
+def test_int64_plain_integers(env):
+    for prim, v in [("int64", 5), ("int64", -(2**53 - 1)), ("uint64", 2**53 - 1), ("int64[]", [1, "2", -3])]:
+        doc = {"$type": prim, "$value": v}
+        rrjson.base_validator().validate(doc)
+        rrjson.type_validator(env.reg, prim).validate(doc)
+        back = rrjson.decode(doc)
+        expect = [int(x) for x in v] if isinstance(v, list) else v
+        assert (back.tolist() if hasattr(back, "tolist") else back) == expect
+        # Writers still write strings
+        assert json.loads(rrjson.dumps(back, prim))["$value"] == ([str(x) for x in expect] if isinstance(v, list)
+                                                                  else str(expect))
+
+
+def nested_lists(depth):
+    """A varvalue{list} document whose JSON is nested depth deep"""
+    v = []
+    for _ in range((depth - 2) // 2):
+        v = [{"$type": "varvalue{list}", "$value": v}]
+    return {"$type": "varvalue{list}", "$value": v}
+
+
+def json_depth(x):
+    deepest, stack = 0, [(x, 1)]
+    while stack:
+        y, d = stack.pop()
+        if isinstance(y, (dict, list)):
+            deepest = max(deepest, d)
+            stack.extend((z, d + 1) for z in (y.values() if isinstance(y, dict) else y))
+    return deepest
+
+
+def test_depth_limit(env):
+    ok = nested_lists(512)
+    assert json_depth(ok) == 512
+    rrjson.decode(ok)
+    rrjson.loads(json.dumps(ok))
+    deep = nested_lists(514)
+    assert json_depth(deep) == 514
+    with pytest.raises(rrjson.CodecError, match="nested"):
+        rrjson.decode(deep)
+    with pytest.raises(rrjson.CodecError, match="nested"):
+        rrjson.loads(json.dumps(deep))
+    # Far too deep for a recursive parser: still a CodecError, not a crash
+    with pytest.raises(rrjson.CodecError):
+        rrjson.loads('{"$type": "varvalue{list}", "$value": ' + "[" * 100000 + "]" * 100000 + "}")
+    # Message elements too
+    el = {"ElementName": "a", "ElementType": 0, "Data": None}
+    for _ in range(300):
+        el = {"ElementName": "a", "ElementType": 108, "Data": [el]}
+    with pytest.raises(rrjson.CodecError, match="nested"):
+        rrjson.decode({"$type": "$messageelement", "$value": el})
+
+
+def test_duplicate_keys(env):
+    with pytest.raises(rrjson.CodecError, match="duplicate"):
+        rrjson.loads('{"$type": "double", "$value": 1, "$value": 2}')
+    with pytest.raises(rrjson.CodecError, match="duplicate"):
+        rrjson.loads('{"$type": "double{string}", "$value": {"a": 1, "a": 2}}')
+
+
+def test_unpaired_surrogates(env):
+    for text in ['{"$type": "string", "$value": "a\\ud800b"}', '{"$type": "string{string}", "$value": {"\\udc00": "x"}}',
+                 '{"$type": "$messageelement", "$value": {"ElementName": "\\ud800", "ElementType": 0, "Data": null}}']:
+        with pytest.raises(rrjson.CodecError, match="surrogate"):
+            rrjson.loads(text)
+    # A surrogate pair is a valid character
+    assert rrjson.loads('{"$type": "string", "$value": "\\ud83e\\udd16"}') == "\U0001F916"

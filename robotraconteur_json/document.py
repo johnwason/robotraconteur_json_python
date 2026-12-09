@@ -17,7 +17,7 @@ from .message_codec import (element_from_json, element_to_json, entry_from_json,
                             message_to_json)
 from .schema_gen import BASE, SCHEMA_PREFIX, VERSION
 from .types import TypeRegistry, parse_type
-from .value_codec import Codec, CodecError, is_envelope
+from .value_codec import Codec, CodecError, check_json, is_envelope
 
 ROBDEF_KEY = "$robotraconteur-robdef"
 MESSAGE_TYPES = ("$message", "$messageentry", "$messageelement")
@@ -116,6 +116,7 @@ def decode(doc, type=None, *, node=None, reg=None):
     node = _node(node)
     if not isinstance(doc, dict) or not isinstance(doc.get("$type"), str):
         raise CodecError("", "the document root must be an envelope with $type")
+    check_json(doc)
     schema_version(doc)
     if ROBDEF_KEY in doc:
         texts = doc[ROBDEF_KEY]
@@ -165,7 +166,20 @@ def dumps(value, type=None, *, node=None, reg=None, b64=False, compact=False, ro
                       allow_nan=False, ensure_ascii=False, **json_kwargs)
 
 
+def _no_duplicates(pairs):
+    d = {}
+    for k, v in pairs:
+        if k in d:
+            raise CodecError("", f"duplicate property name {k!r}")
+        d[k] = v
+    return d
+
+
 def loads(text, type=None, *, node=None, reg=None):
-    """The value held by a JSON document given as text. See decode."""
-    return decode(json.loads(text), type, node=node, reg=reg)
+    """The value held by a JSON document given as text. See decode. Duplicate property names are rejected."""
+    try:
+        doc = json.loads(text, object_pairs_hook=_no_duplicates)
+    except RecursionError:
+        raise CodecError("", "JSON nested too deeply") from None
+    return decode(doc, type, node=node, reg=reg)
 

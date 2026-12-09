@@ -12,7 +12,7 @@ import RobotRaconteur.RobotRaconteurPython as RRP
 from .element import (DTYPES, EXTENDED, META_INFO, NAME_CODE, NAME_STR, NESTED, NUMBER, TYPE_NAME_CODE,
                       TYPE_NAME_STR, Element, from_swig, to_swig)
 from .types import CODE_TO_NAME
-from .value_codec import CodecError, array_to_b64, b64_to_array, scalar_from_json, scalar_to_json
+from .value_codec import CodecError, array_to_b64, b64_to_array, check_json, scalar_from_json, scalar_to_json
 
 SENDABLE = set(range(0, 15)) | NESTED
 
@@ -78,6 +78,11 @@ def element_flags_of(e: Element):
 
 def element_from_json(j, path="", v2=False) -> Element:
     """With v2, elements without ElementFlags get the version 2 flags, which version 2 serialization needs"""
+    check_json(j, path)
+    return _element_from_json(j, path, v2)
+
+
+def _element_from_json(j, path, v2) -> Element:
     if not isinstance(j, dict):
         raise CodecError(path, "expected a message element object")
     t = j.get("ElementType")
@@ -91,7 +96,7 @@ def element_from_json(j, path="", v2=False) -> Element:
     if t in NESTED:
         if not isinstance(d, list):
             raise CodecError(path, "expected a list of elements")
-        data = [element_from_json(c, f"{path}.Data[{i}]", v2) for i, c in enumerate(d)]
+        data = [_element_from_json(c, f"{path}.Data[{i}]", v2) for i, c in enumerate(d)]
     elif t == 0:
         if d is not None:
             raise CodecError(path, "void Data must be null")
@@ -150,6 +155,11 @@ def entry_to_json(m, b64=False, compact=False):
 
 
 def entry_from_json(j):
+    check_json(j)
+    return _entry_from_json(j)
+
+
+def _entry_from_json(j):
     m = RRP.MessageEntry()
     m.EntryType = j["EntryType"]
     for key in ("ServicePath", "MemberName", "MetaData"):
@@ -161,7 +171,7 @@ def entry_from_json(j):
     if "Extended" in j:
         m.Extended = _vec(base64.b64decode(j["Extended"]))
     for i, e in enumerate(j["Elements"]):
-        m.elements.append(to_swig(element_from_json(e, f"Elements[{i}]")))
+        m.elements.append(to_swig(_element_from_json(e, f"Elements[{i}]", False)))
     m.EntryFlags = j.get("EntryFlags", sum(bit for key, bit in ENTRY_FIELDS if key in j))
     return m
 
@@ -211,6 +221,11 @@ def message_to_json(m, b64=False, compact=False):
 
 
 def message_from_json(j):
+    check_json(j)
+    return _message_from_json(j)
+
+
+def _message_from_json(j):
     m = RRP.Message()
     m.header = RRP.MessageHeader()
     h = m.header
@@ -227,7 +242,7 @@ def message_from_json(j):
     if "Extended" in hj:
         h.Extended = _vec(base64.b64decode(hj["Extended"]))
     for e in j["Entries"]:
-        m.entries.append(entry_from_json(e))
+        m.entries.append(_entry_from_json(e))
     h.MessageFlags = hj.get("MessageFlags", _header_flags(hj, len(j["Entries"])))
     return m
 

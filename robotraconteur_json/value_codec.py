@@ -5,6 +5,7 @@ This implements the plain form and the envelope of the Robot Raconteur JSON valu
 
 import base64
 import math
+import re
 
 import numpy as np
 
@@ -83,6 +84,38 @@ def _float_from_json(v, path):
     return float(v)
 
 
+MAX_DEPTH = 512
+FIELD_NAME = re.compile(r"[a-zA-Z](?:\w*[a-zA-Z0-9])?", re.ASCII)
+SAFE_INT = 2**53 - 1
+
+
+def check_json(v, path=""):
+    """Check the rules that apply to all JSON: objects and arrays nested at most MAX_DEPTH deep, counting the
+    outermost as 1, and strings and property names that are valid Unicode, without unpaired surrogates. Iterative,
+    so that deep input cannot exhaust the stack."""
+    stack = [(v, 1)]
+    while stack:
+        x, depth = stack.pop()
+        if isinstance(x, str):
+            _check_str(x, path)
+        elif isinstance(x, (dict, list)):
+            if depth > MAX_DEPTH:
+                raise CodecError(path, f"JSON nested more than {MAX_DEPTH} deep")
+            if isinstance(x, dict):
+                for k, y in x.items():
+                    _check_str(k, path)
+                    stack.append((y, depth + 1))
+            else:
+                stack.extend((y, depth + 1) for y in x)
+
+
+def _check_str(s, path):
+    try:
+        s.encode("utf-8")
+    except UnicodeEncodeError:
+        raise CodecError(path, f"string {s[:40]!r} is not valid Unicode: it has an unpaired surrogate") from None
+
+
 def scalar_from_json(v, prim, path):
     if prim in ("double", "single"):
         return _float_from_json(v, path)
@@ -95,7 +128,12 @@ def scalar_from_json(v, prim, path):
             raise CodecError(path, f"expected true or false, got {v!r}")
         return v
     lo, hi = INT_RANGES[prim]
-    if prim in ("int64", "uint64"):
+    if prim in ("int64", "uint64") and isinstance(v, int) and not isinstance(v, bool):
+        # Readers accept plain JSON integers in the range every JSON parser keeps exactly
+        if not -SAFE_INT <= v <= SAFE_INT:
+            raise CodecError(path, f"{v} is outside the JSON integer range for {prim}; write it as a decimal string")
+        n = v
+    elif prim in ("int64", "uint64"):
         if not isinstance(v, str) or not (v == "0" or (v.lstrip("-")[:1] in "123456789" and v.lstrip("-").isdigit())):
             raise CodecError(path, f"expected a {prim} as a decimal string, got {v!r}")
         if prim == "uint64" and v.startswith("-"):
@@ -133,6 +171,7 @@ class Codec:
 
     def from_json(self, v, t: TypeDef, path="", in_pod=False) -> Element:
         """Convert JSON to an element of type t. The element is named "value", as the bindings name it"""
+        check_json(v, path)
         e = self._decode(v, t, path, in_pod)
         e.name = "value"
         return e
@@ -307,14 +346,20 @@ class Codec:
             return values[v]
         return scalar_from_json(v, "int32", path)
 
+    @staticmethod
+    def _check_unknown(v, nt, path):
+        """Properties that are not fields are ignored, so that documents written with a newer service definition can be
+        read, but must have valid names"""
+        names = {f for f, _ in nt.fields}
+        for k in v:
+            if k not in names and not FIELD_NAME.fullmatch(k):
+                raise CodecError(path, f"{k!r} is not a valid field name")
+
     def _decode_fields(self, v, name, path, in_pod):
         nt = self.reg.get(name)
         if not isinstance(v, dict):
             raise CodecError(path, f"expected an object for {name}")
-        names = {f for f, _ in nt.fields}
-        for k in v:
-            if k not in names:
-                raise CodecError(path, f"{name} has no field {k!r}")
+        self._check_unknown(v, nt, path)
         out = []
         for f, ft in nt.fields:
             if f not in v:
@@ -355,9 +400,7 @@ class Codec:
         nt = self.reg.get(name)
         if not isinstance(v, dict):
             raise CodecError(path, f"expected an object for {name}")
-        for k in v:
-            if k not in {f for f, _ in nt.fields}:
-                raise CodecError(path, f"{name} has no field {k!r}")
+        self._check_unknown(v, nt, path)
         out = []
         for f, ft in nt.fields:
             if f not in v:

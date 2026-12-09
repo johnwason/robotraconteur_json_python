@@ -53,7 +53,12 @@ s2 = robotraconteur_json.loads(text, "experimental.example.MyStruct")
   `VarValue`. `dumps(VarValue(...), "varvalue")` writes the value's own type as `$type`.
 - `reg` is a `TypeRegistry`. By default it is built from the node's registered types on each call; pass one to
   avoid that when converting many values.
-- Invalid documents raise `robotraconteur_json.CodecError`.
+- Invalid documents raise `robotraconteur_json.CodecError`. Besides type errors, this includes JSON nested more than
+  512 deep, duplicate property names (in `loads`), and strings with unpaired surrogates.
+- Properties of a structure, pod or namedarray that are not fields are ignored, so documents written with a newer
+  service definition can be read. `int64` and `uint64` are written as strings, and also read from JSON integers up to
+  2^53-1.
+- The `$message`, `$messageentry` and `$messageelement` forms implement the optional JSON Message Profile.
 
 Lower level: `Codec(reg).from_json(value, t)` and `.to_json(element, t)` convert plain-form JSON to and from
 `robotraconteur_json.Element` trees, `to_swig` and `from_swig` convert those to and from binding `MessageElement`s, and

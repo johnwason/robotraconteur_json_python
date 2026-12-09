@@ -2,7 +2,7 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://robotraconteur.com/schemas/json/1.0/robotraconteur.schema.json",
     "title": "Robot Raconteur JSON value document",
-    "description": "A Robot Raconteur value encoded as JSON. The document root is a value envelope that gives the fully qualified type of the value. Service definitions needed to decode it may be embedded in \"$robotraconteur-robdef\". Inside the document, a value is written either in its plain form, with its type taken from the service definition, or in an envelope. The plain form depends on the type, so this schema checks the document and the shape of each building block, not that a value matches its type. Schemas generated from service definitions accept, for each value of type T, the plain form of T or an envelope whose \"$value\" is the plain form of T. An envelope may instead hold a message, message entry or message element, with \"$type\" set to \"$message\", \"$messageentry\" or \"$messageelement\"; these are checked fully, since message elements state their own types.",
+    "description": "A Robot Raconteur value encoded as JSON. The document root is a value envelope that gives the fully qualified type of the value. Service definitions needed to decode it may be embedded in \"$robotraconteur-robdef\". Inside the document, a value is written either in its plain form, with its type taken from the service definition, or in an envelope. The plain form depends on the type, so this schema checks the document and the shape of each building block, not that a value matches its type. Schemas generated from service definitions accept, for each value of type T, the plain form of T or an envelope whose \"$value\" is the plain form of T. The optional JSON Message Profile adds envelopes that hold a message, message entry or message element, with \"$type\" set to \"$message\", \"$messageentry\" or \"$messageelement\"; these are checked fully, since message elements state their own types. JSON objects and arrays must not be nested more than 512 deep, and object property names must be unique; JSON Schema cannot check these.",
     "allOf": [{ "$ref": "#/$defs/envelope" }],
     "required": ["$type"],
     "properties": {
@@ -54,7 +54,7 @@
             ]
         },
         "messageTypeName": {
-            "description": "The types of a Robot Raconteur message, message entry and message element, stored in their logical form. They are not service definition types: they are allowed as \"$type\" at the document root, and wherever an application documents that it stores them. They are not allowed in a varvalue.",
+            "description": "The types of the JSON Message Profile (json_messages.md): a Robot Raconteur message, message entry and message element, stored in their logical form. Readers that do not implement the profile reject them. They are not service definition types: they are allowed as \"$type\" at the document root, and wherever an application documents that it stores them. They are not allowed in a varvalue.",
             "enum": ["$message", "$messageentry", "$messageelement"]
         },
         "b64value": {
@@ -79,17 +79,21 @@
         "int32": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 },
         "uint32": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
         "int64": {
-            "description": "A signed 64-bit integer as a decimal string, since many JSON parsers lose precision above 2^53. The value must be in the int64 range.",
-            "type": "string",
-            "pattern": "^(?:0|-?[1-9][0-9]{0,18})$"
+            "description": "A signed 64-bit integer. Writers write a decimal string, since many JSON parsers lose precision above 2^53. Readers also accept a JSON integer from -(2^53-1) to 2^53-1, for hand-written documents. The value must be in the int64 range.",
+            "anyOf": [
+                { "type": "string", "pattern": "^(?:0|-?[1-9][0-9]{0,18})$" },
+                { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 }
+            ]
         },
         "uint64": {
-            "description": "An unsigned 64-bit integer as a decimal string, since many JSON parsers lose precision above 2^53. The value must be in the uint64 range.",
-            "type": "string",
-            "pattern": "^(?:0|[1-9][0-9]{0,19})$"
+            "description": "An unsigned 64-bit integer. Writers write a decimal string, since many JSON parsers lose precision above 2^53. Readers also accept a JSON integer from 0 to 2^53-1, for hand-written documents. The value must be in the uint64 range.",
+            "anyOf": [
+                { "type": "string", "pattern": "^(?:0|[1-9][0-9]{0,19})$" },
+                { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+            ]
         },
         "bool": { "type": "boolean" },
-        "string": { "type": "string" },
+        "string": { "description": "A string. Robot Raconteur strings are UTF-8, so strings must not contain unpaired surrogates, such as \"\\ud800\".", "type": "string" },
         "cdouble": {
             "description": "A complex number.",
             "type": "object",
@@ -118,7 +122,7 @@
         },
 
         "structure": {
-            "description": "A structure, pod or namedarray: an object with one property for each field, named as in the service definition. Property order is not significant. Writers include every field. Structures may be null, pods and namedarrays may not. Generated schemas set \"properties\", \"required\" and \"additionalProperties\": false.",
+            "description": "A structure, pod or namedarray: an object with one property for each field, named as in the service definition. Property order is not significant. Writers include every field, and readers reject a missing field. Readers ignore properties that are not fields of the type, so that documents written with a newer service definition that adds fields can still be read. Structures may be null, pods and namedarrays may not. Generated schemas set \"properties\" and \"required\".",
             "type": "object",
             "propertyNames": { "pattern": "^[a-zA-Z](?:\\w*[a-zA-Z0-9])?$" }
         },
@@ -178,7 +182,7 @@
             "maximum": 255
         },
         "message": {
-            "description": "A Robot Raconteur message in logical form: its header fields and entries, without the sizes and counts that serialization computes. Field names follow the message standard. Message version 2 and version 4 messages use the same form.",
+            "description": "JSON Message Profile. A Robot Raconteur message in logical form: its header fields and entries, without the sizes and counts that serialization computes. Field names follow the message standard. Message version 2 and version 4 messages use the same form.",
             "type": "object",
             "required": ["Header", "Entries"],
             "additionalProperties": false,
