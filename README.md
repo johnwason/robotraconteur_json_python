@@ -1,5 +1,7 @@
 # robotraconteur-json
 
+[![CI](https://github.com/robotraconteur/robotraconteur_json_python/actions/workflows/ci.yml/badge.svg)](https://github.com/robotraconteur/robotraconteur_json_python/actions/workflows/ci.yml)
+
 Reference codec and round trip tests for the Robot Raconteur JSON encoding.
 
 It implements the draft Robot Raconteur JSON encoding, specified in `draft/json_encoding.md` and
@@ -108,6 +110,14 @@ default:
 
 Set the variables, or put them in `local.env`, to use other locations. Service definitions whose imports are missing
 are left out. Without the standards checkout, the check that the bundled schema matches the draft is skipped.
+
+Outside the container, set `RR_JSON_ROBDEFS` to the robdef directories, separated by `:` (`;` on Windows), and
+`RR_JSON_SCHEMA` to the draft schema file, then run `pytest` from a copy of `tests` with the wheel installed.
+
+GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) builds the sdist and wheel, then tests the
+wheel on Linux with Python 3.9, 3.12 and 3.14, and on Windows and macOS with Python 3.12. It checks out the
+service definitions from `robotraconteur/robotraconteur` and `robotraconteur/robotraconteur_standard_robdef`. The
+draft schema is not checked out until the JSON encoding is merged into `robotraconteur/robotraconteur_standards`.
 
 ## What the tests check
 
