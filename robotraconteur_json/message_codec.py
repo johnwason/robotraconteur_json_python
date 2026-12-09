@@ -107,7 +107,11 @@ def _element_from_json(j, path, v2) -> Element:
         data = d
     else:
         prim = CODE_TO_NAME[t]
-        if isinstance(d, dict) and set(d) == {"$b64value"}:
+        if isinstance(d, dict) and "$b64value" in d:
+            # Metadata keys are allowed, as in any envelope, but not $value or $type: ElementType gives the type
+            bad = [k for k in d if not k.startswith("$") or k in ("$value", "$type")]
+            if bad:
+                raise CodecError(path, f"Data envelope cannot hold {bad[0]!r}")
             data = b64_to_array(d["$b64value"], prim, path)
         elif isinstance(d, list):
             import numpy as np

@@ -51,6 +51,11 @@ s2 = robotraconteur_json.loads(text, "experimental.example.MyStruct")
   read the document.
 - `loads` with a `type` checks the document's `$type`. With `type="varvalue"` it accepts any type and returns a
   `VarValue`. `dumps(VarValue(...), "varvalue")` writes the value's own type as `$type`.
+- Enums are written as their name, or as the number if it has no name. The number and the
+  `{"value": ..., "name": ...}` form are also read.
+- `loads` reads decimals exactly and rounds each `single` once, straight from the decimal. `decode` of a document
+  already parsed with `json.loads` gets doubles, which can differ in the last bit of a `single`; parse with
+  `parse_float=decimal.Decimal` to avoid this.
 - `reg` is a `TypeRegistry`. By default it is built from the node's registered types on each call; pass one to
   avoid that when converting many values.
 - Invalid documents raise `robotraconteur_json.CodecError`. Besides type errors, this includes JSON nested more than

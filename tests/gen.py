@@ -96,7 +96,7 @@ class Gen:
         nt = self.reg.get(t.base)
         if nt.kind == "enum":
             name = r.choice(list(nt.values))
-            return {"value": nt.values[name], "name": name}
+            return name
         if nt.kind == "struct":
             if r.random() < 0.1 or depth >= self.max_depth:
                 return None

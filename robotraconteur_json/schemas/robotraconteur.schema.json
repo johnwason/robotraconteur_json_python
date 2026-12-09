@@ -2,7 +2,7 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://robotraconteur.com/schemas/json/1.0/robotraconteur.schema.json",
     "title": "Robot Raconteur JSON value document",
-    "description": "A Robot Raconteur value encoded as JSON. The document root is a value envelope that gives the fully qualified type of the value. Service definitions needed to decode it may be embedded in \"$robotraconteur-robdef\". Inside the document, a value is written either in its plain form, with its type taken from the service definition, or in an envelope. The plain form depends on the type, so this schema checks the document and the shape of each building block, not that a value matches its type. Schemas generated from service definitions accept, for each value of type T, the plain form of T or an envelope whose \"$value\" is the plain form of T. The optional JSON Message Profile adds envelopes that hold a message, message entry or message element, with \"$type\" set to \"$message\", \"$messageentry\" or \"$messageelement\"; these are checked fully, since message elements state their own types. JSON objects and arrays must not be nested more than 512 deep, and object property names must be unique; JSON Schema cannot check these.",
+    "description": "A Robot Raconteur value encoded as JSON. The document root is a value envelope that gives the fully qualified type of the value. Service definitions needed to decode it may be embedded in \"$robotraconteur-robdef\". Inside the document, a value is written either in its plain form, with its type taken from the service definition, or in an envelope. The plain form depends on the type, so this schema checks the document and the shape of each building block, not that a value matches its type. Schemas generated from service definitions accept, for each value of type T, the plain form of T or an envelope whose \"$value\" is the plain form of T. The optional JSON Message Profile adds envelopes that hold a message, message entry or message element, with \"$type\" set to \"$message\", \"$messageentry\" or \"$messageelement\"; these are checked fully, since message elements state their own types. JSON objects and arrays must not be nested more than 512 deep, and object property names must be unique; JSON Schema cannot check these. Readers may also limit the size of documents, strings and arrays, and report an error when a limit is exceeded.",
     "allOf": [{ "$ref": "#/$defs/envelope" }],
     "required": ["$type"],
     "properties": {
@@ -16,9 +16,9 @@
             "items": { "type": "string", "pattern": "^(?:\\s|#.*\\n)*service\\s", "description": "The text of a service definition. Blank lines and comments may come before the service statement." }
         },
         "typeString": {
-            "description": "A Robot Raconteur type, as written in a service definition, with every named type fully qualified. Examples: \"double\", \"int32[3]\", \"uint8[*]\", \"string{list}\", \"com.robotraconteur.geometry.Pose[]\", \"varvalue{string}\". The type must be concrete: \"varvalue\" alone, \"void\", object types and the generator container are not allowed. Strings cannot be arrays, and structures and enums can only be arrays inside containers, as in service definitions.",
+            "description": "A Robot Raconteur type, as written in a service definition, with every named type fully qualified. Examples: \"double\", \"int32[3]\", \"uint8[*]\", \"string{list}\", \"com.robotraconteur.geometry.Pose[]\", \"varvalue{string}\". The type must be concrete: \"varvalue\" alone, \"void\", object types and the generator container are not allowed. Strings and varvalue cannot be arrays, array lengths and dimensions are greater than zero without leading zeros, and structures and enums can only be arrays inside containers, as in service definitions.",
             "type": "string",
-            "pattern": "^(?:double|single|u?int(?:8|16|32|64)|cdouble|csingle|bool|string|varvalue|[a-zA-Z](?:\\w*[a-zA-Z0-9])?(?:\\.[a-zA-Z](?:\\w*[a-zA-Z0-9])?)+)(?:\\[(?:[0-9]+-?|\\*|[0-9]+(?:,[0-9]+)*,?)?\\])?(?:\\{(?:list|int32|string)\\})?$",
+            "pattern": "^(?:string|varvalue|(?:double|single|u?int(?:8|16|32|64)|cdouble|csingle|bool|[a-zA-Z](?:\\w*[a-zA-Z0-9])?(?:\\.[a-zA-Z](?:\\w*[a-zA-Z0-9])?)+)(?:\\[(?:[1-9][0-9]*[-,]?|\\*|[1-9][0-9]*(?:,[1-9][0-9]*)+)?\\])?)(?:\\{(?:list|int32|string)\\})?$",
             "not": { "enum": ["varvalue"] }
         },
 
@@ -69,7 +69,7 @@
             "anyOf": [{ "type": "number" }, { "enum": ["NaN", "Infinity", "-Infinity"] }]
         },
         "single": {
-            "description": "A 32-bit floating point number, encoded as double. Writers use the shortest decimal that reads back to the same single value. \"$b64value\" holds 4 bytes per element.",
+            "description": "A 32-bit floating point number, written as a JSON number. Writers use the shortest decimal that reads back to the same single value. Readers convert the decimal directly to single, not by way of double, since rounding twice gives a different single for some decimals. \"$b64value\" holds 4 bytes per element.",
             "$ref": "#/$defs/double"
         },
         "int8": { "type": "integer", "minimum": -128, "maximum": 127 },
@@ -111,7 +111,7 @@
             "type": "array"
         },
         "multidimarray": {
-            "description": "A multidimensional array of numbers, pods or namedarrays. \"array\" holds the elements flattened in column-major (Fortran) order, and its length is the product of \"dims\", which must not exceed 4294967295. It may be an envelope, for \"$b64value\". Multidimensional arrays must not be null.",
+            "description": "A multidimensional array of numbers, pods or namedarrays. \"array\" holds the elements flattened in column-major (Fortran) order, and its length is the product of \"dims\", which must not exceed 4294967295. It may be an envelope, for \"$b64value\". Multidimensional arrays must not be null. For a fixed size multidimensional field of a pod or namedarray, readers also accept the flattened array alone.",
             "type": "object",
             "required": ["dims", "array"],
             "additionalProperties": false,
@@ -127,7 +127,7 @@
             "propertyNames": { "pattern": "^[a-zA-Z](?:\\w*[a-zA-Z0-9])?$" }
         },
         "enum": {
-            "description": "An enum value. Writers write { \"value\": number, \"name\": name }, leaving \"name\" out if the number has no name in the definition. Readers also accept the number alone or the name alone, and use the number if both are given.",
+            "description": "An enum value. Writers write the name, or the number if it has no name in the definition. Readers accept the name, the number, or { \"value\": number, \"name\": name } with \"name\" optional, and use the number if both are given.",
             "anyOf": [
                 { "$ref": "#/$defs/int32" },
                 { "type": "string", "pattern": "^[a-zA-Z](?:\\w*[a-zA-Z0-9])?$" },
@@ -279,7 +279,13 @@
         "elementData": {
             "description": "The Data of a numeric message element: an array in the plain form of the element type, or an envelope with \"$b64value\".",
             "$defs": {
-                "b64": { "type": "object", "required": ["$b64value"], "additionalProperties": false, "properties": { "$b64value": { "$ref": "#/$defs/b64value" } } },
+                "b64": {
+                    "description": "An envelope with \"$b64value\". It may hold metadata, as any envelope may, but not \"$value\" or \"$type\", since ElementType gives the type.",
+                    "type": "object",
+                    "required": ["$b64value"],
+                    "propertyNames": { "pattern": "^\\$", "not": { "enum": ["$value", "$type"] } },
+                    "properties": { "$b64value": { "$ref": "#/$defs/b64value" } }
+                },
                 "double": { "anyOf": [{ "type": "array", "items": { "$ref": "#/$defs/double" } }, { "$ref": "#/$defs/elementData/$defs/b64" }] },
                 "int8": { "anyOf": [{ "type": "array", "items": { "$ref": "#/$defs/int8" } }, { "$ref": "#/$defs/elementData/$defs/b64" }] },
                 "uint8": { "anyOf": [{ "type": "array", "items": { "$ref": "#/$defs/uint8" } }, { "$ref": "#/$defs/elementData/$defs/b64" }] },

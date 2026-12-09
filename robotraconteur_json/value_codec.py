@@ -6,6 +6,8 @@ This implements the plain form and the envelope of the Robot Raconteur JSON valu
 import base64
 import math
 import re
+from decimal import Decimal
+from fractions import Fraction
 
 import numpy as np
 
@@ -74,13 +76,46 @@ def scalar_to_json(x, prim):
     return int(x)
 
 
-def _float_from_json(v, path):
+SINGLE_MAX = float(np.finfo(np.float32).max)
+# Decimals at or above this round to infinity: the largest single plus half its ulp, with ties to even
+SINGLE_OVERFLOW = Fraction(SINGLE_MAX) + Fraction(2) ** 103
+
+
+def decimal_to_single(d) -> float:
+    """The single nearest to the exact value of d, rounding ties to even, without rounding to double first"""
+    x = Fraction(d)
+    if abs(x) >= SINGLE_OVERFLOW:
+        return math.copysign(math.inf, x)
+    # Rounding through double is off by at most one single ulp, so the answer is f or a neighbour
+    f = np.float32(float(d))
+    if not np.isfinite(f):
+        f = np.float32(math.copysign(SINGLE_MAX, x))
+    best = None
+    with np.errstate(over="ignore"):
+        cands = (np.nextafter(f, np.float32(-np.inf)), f, np.nextafter(f, np.float32(np.inf)))
+    for c in cands:
+        if not np.isfinite(c):
+            continue
+        key = (abs(Fraction(float(c)) - x), int(c.view(np.uint32)) & 1)
+        if best is None or key < best[0]:
+            best = (key, c)
+    r = float(best[1])
+    negative = d.is_signed() if isinstance(d, Decimal) else x < 0
+    return -0.0 if r == 0 and negative else r
+
+
+def _float_from_json(v, path, single=False):
     if isinstance(v, str):
         if v in FLOAT_NAMES:
             return FLOAT_NAMES[v]
         raise CodecError(path, f"{v!r} is not a number")
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
+    if isinstance(v, bool) or not isinstance(v, (int, float, Decimal)):
         raise CodecError(path, f"expected a number, got {v!r}")
+    if isinstance(v, Decimal) and not v.is_finite():
+        raise CodecError(path, f"{v} is not a number")
+    if single and not isinstance(v, float):
+        # Exact decimals, from loads, go straight to single. A float was already rounded to double by the parser.
+        return decimal_to_single(v)
     return float(v)
 
 
@@ -118,11 +153,12 @@ def _check_str(s, path):
 
 def scalar_from_json(v, prim, path):
     if prim in ("double", "single"):
-        return _float_from_json(v, path)
+        return _float_from_json(v, path, prim == "single")
     if prim in ("cdouble", "csingle"):
         if not isinstance(v, dict) or set(v) != {"real", "imag"}:
             raise CodecError(path, 'expected {"real": ..., "imag": ...}')
-        return complex(_float_from_json(v["real"], path + ".real"), _float_from_json(v["imag"], path + ".imag"))
+        s = prim == "csingle"
+        return complex(_float_from_json(v["real"], path + ".real", s), _float_from_json(v["imag"], path + ".imag", s))
     if prim == "bool":
         if not isinstance(v, bool):
             raise CodecError(path, f"expected true or false, got {v!r}")
@@ -200,6 +236,27 @@ class Codec:
             raise CodecError(path, "an envelope cannot directly hold another envelope")
         return v["$value"], None
 
+    @staticmethod
+    def _is_flat(v):
+        """Whether a fixed multidim field is written as the flattened array, alone or in an envelope"""
+        if is_envelope(v):
+            return "$b64value" in v or isinstance(v.get("$value"), list)
+        return isinstance(v, list)
+
+    def _decode_flat_field(self, v, t, path):
+        """A fixed multidim field of a pod given as its elements in column-major order. Fields of pods are
+        stored without dims, so this gives the same element as the multidim form."""
+        if is_envelope(v) and "$type" in v:
+            try:
+                given = parse_type(v["$type"])
+            except (ValueError, TypeError):
+                raise CodecError(path, f"invalid $type {v['$type']!r}") from None
+            if given != t:
+                raise CodecError(path, f"$type {v['$type']!r} does not match the declared type {str(t)!r}")
+            v = {k: x for k, x in v.items() if k != "$type"}
+        flat = TypeDef(t.base, "array", (t.count,), False)
+        return self._decode(v, flat, path, True)
+
     def _b64_allowed(self, t):
         if t.container:
             return False
@@ -209,6 +266,8 @@ class Codec:
     def _decode(self, v, t: TypeDef, path, in_pod) -> Element:
         if t.base == "varvalue" and not t.container and not t.array:
             return self._decode_varvalue(v, path)
+        if in_pod and t.array == "multidim" and not t.varlen and not t.container and self._is_flat(v):
+            return self._decode_flat_field(v, t, path)
         v, b64 = self._unwrap(v, t, path, self._b64_allowed(t))
 
         if t.container:
@@ -406,14 +465,11 @@ class Codec:
             if f not in v:
                 raise CodecError(path, f"missing field {f!r}")
             fp = f"{path}.{f}"
-            fv, fb64 = self._unwrap(v[f], ft, fp, True)
-            if fb64 is not None:
-                prim, k = (ft.base, 1) if ft.base in NUMERIC else self.reg.namedarray_layout(ft.base)
-                a = b64_to_array(fb64, prim, fp)
-                if len(a) != k * ft.count:
-                    raise CodecError(fp, f"expected {k * ft.count} elements")
-                out.extend(a.tolist())
-            elif ft.base in NUMERIC:
+            # $b64value is not allowed for the fields of a namedarray, which is written in base64 only as a whole
+            fv, _ = self._unwrap(v[f], ft, fp, False)
+            if ft.base in NUMERIC:
+                if ft.array == "multidim" and isinstance(fv, dict):
+                    fv = self._namedarray_dims(fv, ft, fp)
                 if ft.array:
                     if not isinstance(fv, list) or len(fv) != ft.count:
                         raise CodecError(fp, f"expected {ft.count} values")
@@ -421,6 +477,8 @@ class Codec:
                 else:
                     out.append(scalar_from_json(fv, ft.base, fp))
             else:
+                if ft.array == "multidim" and isinstance(fv, dict):
+                    fv = self._namedarray_dims(fv, ft, fp)
                 if ft.array:
                     if not isinstance(fv, list) or len(fv) != ft.count:
                         raise CodecError(fp, f"expected {ft.count} values")
@@ -429,6 +487,14 @@ class Codec:
                 else:
                     out.extend(self._namedarray_flat(fv, ft.base, fp))
         return out
+
+    def _namedarray_dims(self, v, ft, path):
+        """The array of a fixed multidim field of a namedarray written with dims. $b64value is not allowed
+        inside a namedarray, which is written in base64 only as a whole."""
+        self._decode_dims(v, ft, path)
+        if is_envelope(v["array"]):
+            raise CodecError(path + ".array", "envelopes are not allowed for the fields of a namedarray")
+        return v["array"]
 
     def _namedarray_array(self, v, b64, name, path):
         prim, k = self.reg.namedarray_layout(name)
@@ -502,7 +568,7 @@ class Codec:
         if kind == "enum":
             n = int(e.data[0])
             names = [k for k, x in self.reg.get(t.base).values.items() if x == n]
-            return {"value": n, "name": names[0]} if names else {"value": n}
+            return names[0] if names else n
         if kind == "struct":
             if e.type == 0:
                 return None
@@ -570,6 +636,8 @@ class Codec:
                 else:
                     out[f] = self._namedarray_object(flat[pos:pos + k], ft.base)
                     pos += k
+            if ft.array == "multidim":
+                out[f] = {"dims": list(ft.length), "array": out[f]}
         return out
 
     def _encode_namedarray(self, e, t, b64, in_pod):

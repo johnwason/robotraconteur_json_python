@@ -5,6 +5,7 @@ The core packs and unpacks them, so named types must be registered with the node
 """
 
 import json
+from decimal import Decimal
 import re
 
 import RobotRaconteur.RobotRaconteurPython as RRP
@@ -178,7 +179,8 @@ def _no_duplicates(pairs):
 def loads(text, type=None, *, node=None, reg=None):
     """The value held by a JSON document given as text. See decode. Duplicate property names are rejected."""
     try:
-        doc = json.loads(text, object_pairs_hook=_no_duplicates)
+        # Decimals are kept exact, so that single values are rounded once, straight to single
+        doc = json.loads(text, object_pairs_hook=_no_duplicates, parse_float=Decimal)
     except RecursionError:
         raise CodecError("", "JSON nested too deeply") from None
     return decode(doc, type, node=node, reg=reg)

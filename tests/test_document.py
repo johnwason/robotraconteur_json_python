@@ -256,3 +256,102 @@ def test_unpaired_surrogates(env):
             rrjson.loads(text)
     # A surrogate pair is a valid character
     assert rrjson.loads('{"$type": "string", "$value": "\\ud83e\\udd16"}') == "\U0001F916"
+
+
+# Rules from the reference codec refinements: enum names, single rounding, flat multidim pod fields,
+# no $b64value in namedarray fields, and metadata in message Data envelopes
+
+ENUM = f"{TS3}.testenum1"
+
+
+def test_enum_written_as_name(env):
+    t = rrjson.parse_type(ENUM)
+    for n, expect in [(0, "value1"), (-1, "anothervalue"), (0x11, "hexval2"), (12345, 12345)]:
+        e = env.codec.from_json(n, t)
+        assert env.codec.to_json(e, t) == expect
+    # Readers accept the name, the number and the object form, and use the number if both are given
+    for v in ["value2", 1, {"value": 1}, {"value": 1, "name": "value2"}, {"value": 1, "name": "value3"}]:
+        assert env.codec.to_json(env.codec.from_json(v, t), t) == "value2"
+        rrjson.type_validator(env.reg, t).validate({"$type": ENUM, "$value": v})
+    assert json.loads(rrjson.dumps(16, ENUM, reg=env.reg))["$value"] == "hexval1"
+
+
+def test_single_rounded_once(env):
+    # Rounding to double first gives exactly 1 + 2**-24, which then rounds to even, 1.0
+    text = json.dumps({**S, "$type": "single", "$value": 0}).replace("0}", "1.000000059604644775390626}")
+    assert float(rrjson.loads(text)) == 1 + 2**-23
+    assert float(rrjson.loads(text.replace("626}", "624}"))) == 1.0
+    # Double is unaffected
+    assert rrjson.loads(text.replace('"single"', '"double"')) == 1.000000059604644775390626
+    # Signed zero, overflow and the largest single
+    assert str(float(rrjson.loads(text.replace("1.000000059604644775390626", "-0.0")))) == "-0.0"
+    assert float(rrjson.loads(text.replace("1.000000059604644775390626", "-1e39"))) == float("-inf")
+    biggest = float(np.finfo(np.float32).max)
+    assert float(rrjson.loads(text.replace("1.000000059604644775390626", "3.4028235e38"))) == biggest
+    # Every single round trips through its shortest decimal
+    r = random.Random(1)
+    for _ in range(2000):
+        x = np.uint32(r.getrandbits(32)).view(np.float32)
+        if not np.isfinite(x):
+            continue
+        s = np.format_float_positional(x, unique=True) if abs(x) < 1e16 else np.format_float_scientific(x, unique=True)
+        assert rrjson.value_codec.decimal_to_single(rrjson.value_codec.Decimal(s)) == float(x)
+
+
+def flatten(md):
+    return md["array"]
+
+
+def b64_of(env, v, type_str):
+    t = rrjson.parse_type(type_str)
+    return env.codec.to_json(env.codec.from_json(v, t), t, b64=True)["$b64value"]
+
+
+def test_pod_flat_multidim_fields(env):
+    t = rrjson.parse_type(f"{TS3}.testpod1")
+    j = Gen(env.reg, seed=5).value(t)
+    ref = env.codec.to_json(env.codec.from_json(j, t), t)
+    v = rrjson.type_validator(env.reg, t)
+    for d4, s4, t4 in [
+        (flatten(j["d4"]), flatten(j["s4"]), flatten(j["t4"])),
+        ({"$value": flatten(j["d4"]), "$units": "m"}, {"$value": flatten(j["s4"])}, {"$value": flatten(j["t4"])}),
+        ({"$b64value": b64_of(env, flatten(j["d4"]), "double[]")},
+         flatten(j["s4"]),
+         {"$b64value": b64_of(env, flatten(j["t4"]), f"{TS3}.transform[]")}),
+    ]:
+        flat = {**j, "d4": d4, "s4": s4, "t4": t4}
+        # Writers still write dims, and the value is the same
+        assert env.codec.to_json(env.codec.from_json(flat, t), t) == ref
+        v.validate({"$type": str(t), "$value": flat})
+    with pytest.raises(rrjson.CodecError, match="9"):
+        env.codec.from_json({**j, "d4": flatten(j["d4"])[:-1]}, t)
+    with pytest.raises(rrjson.CodecError, match="does not match"):
+        env.codec.from_json({**j, "d4": {"$type": "double[9]", "$value": flatten(j["d4"])}}, t)
+
+
+def test_namedarray_field_b64_rejected(env):
+    t = rrjson.parse_type(f"{TS3}.transform")
+    j = Gen(env.reg, seed=2).value(t)
+    b64 = json.loads(rrjson.dumps(np.zeros(4), "double[]", b64=True))["$b64value"]
+    bad = {**j, "rotation": {"$b64value": b64}}
+    with pytest.raises(rrjson.CodecError, match="b64value is not allowed"):
+        env.codec.from_json(bad, t)
+    assert not rrjson.type_validator(env.reg, t).is_valid({"$type": str(t), "$value": bad})
+    # Envelopes with $value, for metadata, are still allowed
+    ok = {**j, "rotation": {"$value": j["rotation"], "$note": "unit"}}
+    assert env.codec.to_json(env.codec.from_json(ok, t), t) == env.codec.to_json(env.codec.from_json(j, t), t)
+
+
+def test_message_data_metadata(env):
+    e = env.codec.from_json([1.5, 2.5], rrjson.parse_type("double[]"))
+    j = rrjson.element_to_json(e, b64=True)
+    assert set(j["Data"]) == {"$b64value"}
+    j["Data"]["$units"] = "m"
+    doc = {**S, "$type": "$messageelement", "$value": j}
+    rrjson.base_validator().validate(doc)
+    assert rrjson.element_from_json(j).data.tolist() == [1.5, 2.5]
+    for bad in ("$type", "$value"):
+        j2 = {**j, "Data": {**j["Data"], bad: "double[]"}}
+        with pytest.raises(rrjson.CodecError, match="Data envelope"):
+            rrjson.element_from_json(j2)
+        assert not rrjson.base_validator().is_valid({**doc, "$value": j2})

@@ -28,13 +28,22 @@ class SchemaGenerator:
             "$defs": self.defs,
         }
 
-    def value(self, t: TypeDef, in_pod=False):
-        """The plain form of t, or an envelope holding it"""
-        plain = self.plain(t, in_pod)
+    def value(self, t: TypeDef, field_of=None):
+        """The plain form of t, or an envelope holding it. field_of is "pod" or "namedarray" for their fields"""
+        plain = self.plain(t, field_of)
+        if field_of == "namedarray":
+            # Fields of namedarrays may be in envelopes, for metadata, but not $b64value
+            b64 = False
+        else:
+            b64 = self._b64(t) or (field_of == "pod" and self._flat_multidim(t) and self._b64(TypeDef(t.base)))
         env = {"allOf": [ref("envelope")], "properties": {"$type": {"const": str(t)}, "$value": plain}}
-        if not self._b64(t):
+        if not b64:
             env["not"] = {"required": ["$b64value"]}
         return {"anyOf": [plain, env]}
+
+    @staticmethod
+    def _flat_multidim(t):
+        return t.array == "multidim" and not t.varlen and not t.container
 
     def _b64(self, t):
         return not t.container and (t.base in NUMERIC or (
@@ -61,7 +70,11 @@ class SchemaGenerator:
             s["properties"]["dims"] = {"const": list(t.length)}
         return s
 
-    def plain(self, t: TypeDef, in_pod=False):
+    def plain(self, t: TypeDef, field_of=None):
+        if field_of and self._flat_multidim(t):
+            # Fixed multidim fields of pods and namedarrays may also be the flattened array
+            flat = TypeDef(t.base, "array", (t.count,), False)
+            return {"anyOf": [self.plain(t), self.plain(flat)]}
         if t.container:
             item = self.value(t.item())
             if t.container == "list":
@@ -79,16 +92,16 @@ class SchemaGenerator:
             return ref(t.base)
         nt = self.reg.get(t.base)
         if nt.kind == "enum":
-            return {"anyOf": [ref("int32"), {"enum": list(nt.values)}, {
+            return {"anyOf": [{"enum": list(nt.values)}, ref("int32"), {
                 "type": "object", "required": ["value"], "additionalProperties": False,
                 "properties": {"value": ref("int32"), "name": {"enum": list(nt.values)}}}]}
         if nt.name not in self.defs:
             self.defs[nt.name] = {}
-            inner_pod = nt.kind in ("pod", "namedarray")
+            inner = nt.kind if nt.kind in ("pod", "namedarray") else None
             # Properties that are not fields are allowed, as readers ignore them, but must be valid names
             self.defs[nt.name] = {
                 "$ref": f"{BASE}#/$defs/structure", "required": [f for f, _ in nt.fields],
-                "properties": {f: self.value(ft, inner_pod) for f, ft in nt.fields},
+                "properties": {f: self.value(ft, inner) for f, ft in nt.fields},
             }
         obj = {"$ref": f"#/$defs/{nt.name}"}
         if nt.kind == "struct":
