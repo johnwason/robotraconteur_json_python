@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "robotraconteur-json"
+version = "0.1.0"
+description = "Reference codec for the draft Robot Raconteur JSON encoding"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "Apache-2.0" }
+dependencies = ["robotraconteur", "numpy"]
+
+[project.urls]
+Repository = "https://github.com/robotraconteur/robotraconteur_json_python"
+
+[project.optional-dependencies]
+schema = ["jsonschema>=4.18"]
+test = ["jsonschema>=4.18", "pytest"]
+
+[tool.setuptools]
+packages = ["robotraconteur_json"]
+
+[tool.setuptools.package-data]
+robotraconteur_json = ["schemas/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

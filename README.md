@@ -1,0 +1,118 @@
+# robotraconteur-json
+
+Reference codec and round trip tests for the Robot Raconteur JSON encoding.
+
+It implements the draft Robot Raconteur JSON encoding, specified in `draft/json_encoding.md` and
+`draft/robotraconteur.schema.json` of [robotraconteur_standards](https://github.com/robotraconteur/robotraconteur_standards),
+and is tested against the Robot Raconteur Python bindings (pip `robotraconteur` 1.3.2).
+
+## Installing
+
+```sh
+pip install .            # the codec
+pip install '.[schema]'  # also validation with jsonschema
+```
+
+```python
+import numpy as np
+import RobotRaconteur as RR
+import robotraconteur_json
+
+node = RR.RobotRaconteurNode.s
+node.RegisterServiceTypeFromFile("experimental.example")
+
+text = robotraconteur_json.dumps(np.array([1.5, 2.0]), "double[]")
+# '{"$schema": "https://robotraconteur.com/schemas/json/1.0/robotraconteur.schema.json",
+#   "$type": "double[]", "$value": [1.5, 2.0]}'
+robotraconteur_json.loads(text)                          # array([1.5, 2. ])
+
+s = node.NewStructure("experimental.example.MyStruct")
+text = robotraconteur_json.dumps(s, "experimental.example.MyStruct", robdefs=True, indent=2)
+s2 = robotraconteur_json.loads(text, "experimental.example.MyStruct")
+```
+
+| Function | Does |
+| --- | --- |
+| `dumps(value, type, *, b64, compact, robdefs, node, reg, **json_kwargs)` | Value to JSON text |
+| `loads(text, type=None, *, node, reg)` | JSON text to value |
+| `encode(...)`, `decode(doc, ...)` | The same, with the document as Python dicts and lists |
+
+- Values are the ones the bindings use: numpy arrays, structures from `NewStructure`, dicts, lists and `VarValue`.
+  The core packs and unpacks them, so named types must be registered with the node (`node`, by default
+  `RobotRaconteurNode.s`).
+- A `Message`, `MessageEntry` or `MessageElement` is written as `$message`, `$messageentry` or `$messageelement`,
+  with no type argument, and read back as the same class.
+- `dumps` writes `$schema` first, with the versioned URI of the base schema (`BASE`), so files can be recognized
+  and their encoding version known. `loads` rejects a Robot Raconteur schema URI with an unsupported major version
+  (`schema_version(doc)`), and ignores other `$schema` values.
+- `b64=True` writes numeric data as `$b64value`. `compact=True` leaves out message fields that are empty.
+- `robdefs=True` adds `$robotraconteur-robdef` with the service definitions the document needs, including imports
+  and the types of varvalues. `loads` registers any of these the node does not already have, so a fresh node can
+  read the document.
+- `loads` with a `type` checks the document's `$type`. With `type="varvalue"` it accepts any type and returns a
+  `VarValue`. `dumps(VarValue(...), "varvalue")` writes the value's own type as `$type`.
+- `reg` is a `TypeRegistry`. By default it is built from the node's registered types on each call; pass one to
+  avoid that when converting many values.
+- Invalid documents raise `robotraconteur_json.CodecError`.
+
+Lower level: `Codec(reg).from_json(value, t)` and `.to_json(element, t)` convert plain-form JSON to and from
+`robotraconteur_json.Element` trees, `to_swig` and `from_swig` convert those to and from binding `MessageElement`s, and
+`base_validator()` and `type_validator(reg, t)` validate documents against the base schema and a type's schema.
+
+The base schema ships in the package as `robotraconteur_json/schemas/robotraconteur.schema.json`
+(`load_schema()`). It is a copy of the draft; `tests/test_package.py` fails if the two differ.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `robotraconteur_json/types.py` | Reads service definitions with the core parser and resolves type names |
+| `robotraconteur_json/element.py` | Plain Python message element tree, and conversion to and from the bindings |
+| `robotraconteur_json/value_codec.py` | JSON values to and from element trees, following service definition types |
+| `robotraconteur_json/message_codec.py` | The `$message`, `$messageentry` and `$messageelement` forms |
+| `robotraconteur_json/document.py` | `dumps`, `loads`, `encode` and `decode` for whole documents |
+| `robotraconteur_json/schema.py` | The bundled base schema, and validators for any document or one type |
+| `robotraconteur_json/schema_gen.py` | A JSON Schema for one type, built from the `$defs` of the base schema |
+| `tests/gen.py` | Random values of any type, in canonical form |
+| `tests/test_roundtrip.py` | Value round trips for every type in the test and standard service definitions |
+| `tests/test_messages.py` | Message round trips through version 2 and version 4 wire bytes |
+| `tests/test_negative.py` | Values that the codec, and where possible the schema, must reject |
+| `tests/test_document.py` | `dumps` and `loads` for every type, messages, varvalue roots and embedded robdefs |
+| `tests/test_package.py` | The installed package, its public API, and the bundled schema against the draft |
+
+## Running
+
+```sh
+./run_tests.sh -q
+```
+
+This builds the `rr-json-dev` podman image, builds a wheel from a copy of the source, installs it, and runs the tests
+against the installed package, not the source tree. It mounts these read-only, from checkouts next to this one by
+default:
+
+| Variable | Repository | Used |
+| --- | --- | --- |
+| `RR_SOURCE` | [robotraconteur](https://github.com/robotraconteur/robotraconteur) | `test/robdef` |
+| `RR_STANDARD_ROBDEF` | [robotraconteur_standard_robdef](https://github.com/robotraconteur/robotraconteur_standard_robdef) | `group1`, `group2` |
+| `RR_STANDARDS` | [robotraconteur_standards](https://github.com/robotraconteur/robotraconteur_standards) | `draft`, optional |
+
+Set the variables, or put them in `local.env`, to use other locations. Service definitions whose imports are missing
+are left out. Without the standards checkout, the check that the bundled schema matches the draft is skipped.
+
+## What the tests check
+
+For each type and seed, a random value in canonical JSON is:
+
+1. Validated against the base schema and a schema generated for its type.
+2. Decoded to message elements, which must serialize to the same bytes as the core packs them, after the core
+   unpacks the elements and packs the value again.
+3. Encoded again, which must give the same JSON text.
+4. Written with `$b64value` for all numeric data, with random envelopes and metadata, and in `$messageelement` form.
+   Each must validate and decode to the same bytes, and the message element form also to the same version 4 bytes.
+
+Messages are built with random header and entry fields and flags, serialized by the core as version 2 or 4, converted
+to `$message` JSON and back, and serialized again; the bytes must match.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).
