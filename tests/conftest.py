@@ -17,6 +17,8 @@ from robotraconteur_json.value_codec import Codec  # noqa: E402
 ROBDEF_DIRS = os.environ.get("RR_JSON_ROBDEFS", "/robdef/test:/robdef/std1:/robdef/std2").split(os.pathsep)
 # The draft schema in the standards repository; the tests use the copy bundled in the package
 DRAFT_SCHEMA = os.environ.get("RR_JSON_SCHEMA", "/schema/robotraconteur.schema.json")
+# The shared test cases of the standard, schema/tests in the standards repository
+STANDARD_CASES = os.environ.get("RR_JSON_STANDARD_CASES", "/standard-cases")
 
 
 def robdef_texts():

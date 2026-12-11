@@ -1,6 +1,7 @@
 """robotraconteur_json.dumps and loads: Python values from the bindings to JSON documents and back."""
 
 import json
+import math
 import random
 import re
 import zlib
@@ -159,16 +160,28 @@ def test_schema_version(env):
 
     def doc(uri):
         return json.dumps({"$schema": uri, "$type": "double", "$value": 2})
-    assert rrjson.loads(doc("https://robotraconteur.com/schemas/json/1.7/robotraconteur.schema.json")) == 2.0
-    assert rrjson.loads(doc("https://example.com/my-type.schema.json")) == 2.0
+    # Any minor version of major version 1, and any other schema, which is read as version 1
+    for ok in ["https://robotraconteur.com/schemas/json/1.7/robotraconteur.schema.json",
+               "https://robotraconteur.com/schemas/json/1.01/robotraconteur.schema.json",
+               "https://robotraconteur.com/schemas/json/1.12/other.json",
+               "https://example.com/my-type.schema.json", "./Reading.schema.json",
+               # Compared as a string: another case or scheme is another schema
+               "HTTPS://robotraconteur.com/schemas/json/2.0/robotraconteur.schema.json",
+               "http://robotraconteur.com/schemas/json/2.0/robotraconteur.schema.json"]:
+        assert rrjson.loads(doc(ok)) == 2.0, ok
+    assert rrjson.schema_version(json.loads(doc(rrjson.BASE))) == (1, 0)
     assert rrjson.loads('{"$type": "double", "$value": 2}') == 2.0
     for bad in ["https://robotraconteur.com/schemas/json/2.0/robotraconteur.schema.json",
-                "https://robotraconteur.com/schemas/json/1.01/robotraconteur.schema.json",
+                "https://robotraconteur.com/schemas/json/10.0/robotraconteur.schema.json",
+                "https://robotraconteur.com/schemas/json/01.0/robotraconteur.schema.json",
+                "https://robotraconteur.com/schemas/json/1./robotraconteur.schema.json",
+                "https://robotraconteur.com/schemas/json/1.0",
                 "https://robotraconteur.com/schemas/json/robotraconteur.schema.json"]:
         with pytest.raises(rrjson.CodecError):
             rrjson.loads(doc(bad))
-    with pytest.raises(rrjson.CodecError):
-        rrjson.loads('{"$schema": 1, "$type": "double", "$value": 2}')
+    for bad in ["1", "null"]:
+        with pytest.raises(rrjson.CodecError):
+            rrjson.loads('{"$schema": %s, "$type": "double", "$value": 2}' % bad)
 
 
 POSE = "com.robotraconteur.geometry.Pose"
@@ -180,7 +193,14 @@ def test_unknown_fields_ignored(env):
     newer = {**POSE_OK, "frame": "world", "covariance": [1, 2, {"$x": 1}]}
     t = rrjson.parse_type(POSE)
     assert env.codec.to_json(env.codec.from_json(newer, t), t) == POSE_OK
-    rrjson.type_validator(env.reg, t).validate({"$type": POSE, "$value": newer})
+    # Readers ignore the value of a property that is not a field. The schema still checks the envelopes in it, and
+    # {"$x": 1} has no value, so the schema is stricter than a reader here.
+    rrjson.type_validator(env.reg, t).validate({"$type": POSE, "$value": {**newer, "covariance": [1, 2]}})
+    assert not rrjson.type_validator(env.reg, t).is_valid({"$type": POSE, "$value": newer})
+    # Their names must be valid field names, which are not keywords
+    for bad in ["end", "double", "_x", "x_", "1x", "x y", "\u00e9"]:
+        with pytest.raises(rrjson.CodecError, match="field name"):
+            env.codec.from_json({**POSE_OK, bad: 1}, t)
     # Namedarrays too
     nt = rrjson.parse_type(f"{TS3}.vector3")
     v = {"x": 1.0, "y": 2.0, "z": 3.0, "w": 4.0}
@@ -264,16 +284,25 @@ def test_unpaired_surrogates(env):
 ENUM = f"{TS3}.testenum1"
 
 
-def test_enum_written_as_name(env):
+def test_enum_as_number(env):
     t = rrjson.parse_type(ENUM)
-    for n, expect in [(0, "value1"), (-1, "anothervalue"), (0x11, "hexval2"), (12345, 12345)]:
-        e = env.codec.from_json(n, t)
-        assert env.codec.to_json(e, t) == expect
-    # Readers accept the name, the number and the object form, and use the number if both are given
-    for v in ["value2", 1, {"value": 1}, {"value": 1, "name": "value2"}, {"value": 1, "name": "value3"}]:
-        assert env.codec.to_json(env.codec.from_json(v, t), t) == "value2"
-        rrjson.type_validator(env.reg, t).validate({"$type": ENUM, "$value": v})
-    assert json.loads(rrjson.dumps(16, ENUM, reg=env.reg))["$value"] == "hexval1"
+    v = rrjson.type_validator(env.reg, t)
+    # Numbers without a name are allowed
+    for n in [0, -1, 0x11, 12345, -2**31, 2**31 - 1]:
+        assert env.codec.to_json(env.codec.from_json(n, t), t) == n
+        v.validate({"$type": ENUM, "$value": n})
+    assert json.loads(rrjson.dumps(16, ENUM, reg=env.reg))["$value"] == 16
+    # Names and the object form are rejected
+    for bad in ["value2", {"value": 1}, {"value": 1, "name": "value2"}, 2**31, 1.5]:
+        with pytest.raises(rrjson.CodecError):
+            env.codec.from_json(bad, t)
+        assert not v.is_valid({"$type": ENUM, "$value": bad})
+    with pytest.raises(rrjson.CodecError):
+        rrjson.loads(json.dumps({"$type": ENUM, "$value": 1}).replace("1}", "1.0}"), reg=env.reg)
+    # An enum may not be an array, but may be in a container
+    with pytest.raises(rrjson.CodecError, match="cannot be arrays"):
+        rrjson.decode({"$type": ENUM + "[]", "$value": [1]}, reg=env.reg)
+    assert rrjson.decode({"$type": ENUM + "{list}", "$value": [1, 2]}, reg=env.reg) == [1, 2]
 
 
 def test_single_rounded_once(env):
@@ -285,9 +314,20 @@ def test_single_rounded_once(env):
     assert rrjson.loads(text.replace('"single"', '"double"')) == 1.000000059604644775390626
     # Signed zero, overflow and the largest single
     assert str(float(rrjson.loads(text.replace("1.000000059604644775390626", "-0.0")))) == "-0.0"
-    assert float(rrjson.loads(text.replace("1.000000059604644775390626", "-1e39"))) == float("-inf")
     biggest = float(np.finfo(np.float32).max)
     assert float(rrjson.loads(text.replace("1.000000059604644775390626", "3.4028235e38"))) == biggest
+    # Numbers too large for a single are rejected, not read as infinity: the limit is halfway between the largest
+    # single and 2^128, where rounding goes to infinity
+    limit = "340282356779733661637539395458142568448"
+    for big in ["-1e39", "1e39", limit, limit + ".0", "3.4028235677973366163753939545814256845e38", "1e99999999"]:
+        with pytest.raises(rrjson.CodecError, match="too large"):
+            rrjson.loads(text.replace("1.000000059604644775390626", big))
+    just_below = "340282356779733661637539395458142568447.999999"
+    assert float(rrjson.loads(text.replace("1.000000059604644775390626", just_below))) == biggest
+    # Numbers too small are the nearest subnormal or zero
+    assert float(rrjson.loads(text.replace("1.000000059604644775390626", "1e-46"))) == 0.0
+    assert float(rrjson.loads(text.replace("1.000000059604644775390626", "-1e-99999999"))) == 0.0
+    assert float(rrjson.loads(text.replace("1.000000059604644775390626", "1e-45"))) == float(np.float32(1e-45))
     # Every single round trips through its shortest decimal
     r = random.Random(1)
     for _ in range(2000):
@@ -350,8 +390,224 @@ def test_message_data_metadata(env):
     doc = {**S, "$type": "$messageelement", "$value": j}
     rrjson.base_validator().validate(doc)
     assert rrjson.element_from_json(j).data.tolist() == [1.5, 2.5]
-    for bad in ("$type", "$value"):
+    for bad in ("$type", "$value", "$schema", "$robotraconteur-robdef"):
         j2 = {**j, "Data": {**j["Data"], bad: "double[]"}}
         with pytest.raises(rrjson.CodecError, match="Data envelope"):
             rrjson.element_from_json(j2)
         assert not rrjson.base_validator().is_valid({**doc, "$value": j2})
+
+
+# Rules of the revised standard: number forms, strict base64, where envelopes go, $type lengths, and messages
+
+
+def doc_text(t, value_text):
+    return '{"$type": "%s", "$value": %s}' % (t, value_text)
+
+
+def test_integer_forms(env):
+    # Integers are written without a fraction or exponent, and zero is not -0, as numbers, strings and map keys
+    for t, text in [("int32", "1.0"), ("int32", "1e3"), ("uint8", "-0"), ("int64", "-0"), ("int64", "1.0"),
+                    ("int64", '"-0"'), ("uint64", '"-0"'), ("double{int32}", '{"-0": 1}'),
+                    ("double[*]", '{"dims": [1.0], "array": [1]}'), ("double[*]", '{"dims": [-0], "array": []}'),
+                    ("int32", "1" + "0" * 5000), ("int64", '"0001"'), ("int64", '"\\u0661"')]:
+        with pytest.raises(rrjson.CodecError):
+            rrjson.loads(doc_text(t, text))
+    assert rrjson.loads(doc_text("int32", "0")) == 0
+    assert rrjson.loads(doc_text("double{int32}", '{"0": 1, "-5": 2}')) == {0: 1.0, -5: 2.0}
+
+
+def test_float_forms(env):
+    # Any legal JSON number is read, with any number of digits
+    for text, expect in [("1", 1.0), ("1e0", 1.0), ("-0", -0.0), ("0.1000000000000000055511151231257827021181583404541015625", 0.1),
+                         ("1" + "0" * 400 + "e-400", 1.0), ("1e-400", 0.0), ("2.2250738585072011e-308", 2.225073858507201e-308)]:
+        x = rrjson.loads(doc_text("double", text))
+        assert x == expect and math.copysign(1, x) == math.copysign(1, expect), text
+    for text in ["1e400", "-1e400", "1" + "0" * 400, "1.8e308"]:
+        with pytest.raises(rrjson.CodecError, match="too large"):
+            rrjson.loads(doc_text("double", text))
+    # NaN and Infinity are strings, not JSON
+    for text in ["NaN", "Infinity", "-Infinity"]:
+        with pytest.raises(rrjson.CodecError):
+            rrjson.loads(doc_text("double", text))
+    assert math.isnan(rrjson.loads(doc_text("double", '"NaN"')))
+    assert rrjson.loads(doc_text("double", '"-Infinity"')) == -math.inf
+
+
+def test_strict_base64(env):
+    assert rrjson.loads('{"$type": "double", "$b64value": "AAAAAAAA+D8="}') == 1.5
+    for bad in ["AAAAAAAA+D9=", "AAAAAAAA+D8", "AAAAAAAA+D8==", "AAAA AAAA+D8=", "AAAAAAAA+D8=\\n", "AAAAAAAA-D8="]:
+        with pytest.raises(rrjson.CodecError, match="base64"):
+            rrjson.loads('{"$type": "double", "$b64value": "%s"}' % bad)
+    # bool: 0 is false, and any other byte true
+    b = rrjson.loads('{"$type": "bool[]", "$b64value": "AAECgP8="}')
+    assert b.tolist() == [False, True, True, True, True]
+    assert json.loads(rrjson.dumps(b, "bool[]", b64=True))["$b64value"] == "AAEBAQE="
+    e = rrjson.element_from_json({"ElementType": 14, "Data": {"$b64value": "AAI="}})
+    assert e.data.tolist() == [False, True]
+    for bad in ["A A", "AAE", "AAF="]:
+        with pytest.raises(rrjson.CodecError, match="base64"):
+            rrjson.element_from_json({"ElementType": 0, "Data": None, "Extended": bad})
+
+
+def test_envelope_places(env):
+    # The elements of an array are always plain, including those of pod and namedarray arrays
+    for t, v in [("double[]", [1, {"$value": 2}]), (f"{TS3}.vector3[]", [{"$value": {"x": 1, "y": 2, "z": 3}}]),
+                 (f"{TS3}.testpod2[]", [{"$value": {"i1": 1, "i2": [0] * 15, "i3": []}}])]:
+        with pytest.raises(rrjson.CodecError):
+            rrjson.decode({"$type": t, "$value": v}, reg=env.reg)
+    # but the fields of their elements may be envelopes
+    na = rrjson.decode({"$type": f"{TS3}.vector3[]", "$value": [{"x": {"$value": 1, "$u": "m"}, "y": 2, "z": 3}]},
+                       reg=env.reg)
+    assert na.tolist() == [(1.0, 2.0, 3.0)]
+    # $schema and $robotraconteur-robdef only at the root
+    for k, v in [("$schema", rrjson.BASE), ("$robotraconteur-robdef", [])]:
+        with pytest.raises(rrjson.CodecError, match="only allowed at the document root"):
+            rrjson.decode({"$type": "double{list}", "$value": [{"$value": 1, k: v}]})
+        with pytest.raises(rrjson.CodecError, match="only allowed at the document root"):
+            rrjson.decode({"$type": "varvalue{list}", "$value": [{"$type": "double[]", "$value": [1], k: v}]})
+    # Reserved and unknown metadata names are ignored by readers
+    for k in ["$ref", "$id", "$defs", "$robotraconteur-future", "$comment"]:
+        assert rrjson.decode({"$type": "double{list}", "$value": [{"$value": 1, k: "x"}], k: "x"}) == [1.0]
+
+
+def test_type_lengths(env):
+    # The $type of an array envelope may state any length, which the value must also meet
+    for stated in ["double[]", "double[2]", "double[2-]", "double[9-]"]:
+        assert rrjson.decode({"$type": "double[]{list}", "$value": [{"$type": stated, "$value": [1, 2]}]}) \
+            [0].tolist() == [1, 2]
+    for stated in ["double[3]", "double[1-]", "single[]", "double[*]", "double[2,]", "double"]:
+        with pytest.raises(rrjson.CodecError):
+            rrjson.decode({"$type": "double[]{list}", "$value": [{"$type": stated, "$value": [1, 2]}]})
+    # The declared length still applies
+    with pytest.raises(rrjson.CodecError):
+        rrjson.decode({"$type": "double[3]{list}", "$value": [{"$type": "double[]", "$value": [1, 2]}]})
+    # Pod and namedarray arrays too
+    v = {"x": 1, "y": 2, "z": 3}
+    rrjson.decode({"$type": f"{TS3}.vector3[]{{list}}", "$value": [{"$type": f"{TS3}.vector3[4-]", "$value": [v]}]},
+                  reg=env.reg)
+    with pytest.raises(rrjson.CodecError):
+        rrjson.decode({"$type": f"{TS3}.vector3[]{{list}}", "$value": [{"$type": f"{TS3}.vector3[2]", "$value": [v]}]},
+                      reg=env.reg)
+
+
+def test_type_strings(env):
+    for bad in ["double[0]", "double[0-]", "double[01]", "double[2,3,]", "double[2,0]", "string[]", "varvalue[]",
+                "double\n", "MyStruct", "double{list}{list}", "void", "a.b[", "double[*,]", "é.x"]:
+        with pytest.raises(rrjson.CodecError):
+            rrjson.decode({"$type": bad, "$value": None})
+    assert rrjson.decode({"$type": "double[3,]", "$value": {"dims": [3], "array": [1, 2, 3]}}).tolist() == [1, 2, 3]
+    assert rrjson.decode({"$type": "double[1,2,1]", "$value": {"dims": [1, 2, 1], "array": [1, 2]}}).shape == (1, 2, 1)
+    with pytest.raises(rrjson.CodecError, match="cannot be arrays"):
+        rrjson.decode({"$type": f"{TS3}.teststruct3[]", "$value": []}, reg=env.reg)
+    with pytest.raises(rrjson.CodecError, match="unknown type"):
+        rrjson.decode({"$type": "varvalue{list}", "$value": [{"$type": "no.such.Type", "$value": 1}]}, reg=env.reg)
+
+
+def test_multidim_array_envelope(env):
+    # The array of a multidimensional array may be an envelope, whose $type is the element type as T[]
+    for t, arr in [("double[*]", [1.0, 2.0]), (f"{TS3}.testpod2[*]", [{"i1": 1, "i2": [0] * 15, "i3": []}] * 2),
+                   (f"{TS3}.vector3[*]", [{"x": 1, "y": 2, "z": 3}] * 2)]:
+        base = rrjson.parse_type(t).base
+        for env_arr in [{"$value": arr, "$u": 1}, {"$type": base + "[]", "$value": arr}]:
+            rrjson.decode({"$type": t, "$value": {"dims": [2], "array": env_arr}}, reg=env.reg)
+            rrjson.type_validator(env.reg, t).validate({"$type": t, "$value": {"dims": [2], "array": env_arr}})
+        for bad in [base + "[2]", base + "[*]", base + "[2-]"]:
+            with pytest.raises(rrjson.CodecError, match="does not match"):
+                rrjson.decode({"$type": t, "$value": {"dims": [2], "array": {"$type": bad, "$value": arr}}},
+                              reg=env.reg)
+    # A whole multidimensional array cannot be base64, only its array
+    for t in ["double[*]", "double[2,]", f"{TS3}.vector3[*]"]:
+        with pytest.raises(rrjson.CodecError, match="b64value is not allowed"):
+            rrjson.decode({"$type": t, "$b64value": "AAAAAAAA+D8="}, reg=env.reg)
+    # Pods have no base64 form
+    with pytest.raises(rrjson.CodecError):
+        rrjson.decode({"$type": f"{TS3}.testpod2[*]", "$value": {"dims": [1], "array": {"$b64value": "AAAA"}}},
+                      reg=env.reg)
+
+
+def test_closed_objects(env):
+    with pytest.raises(rrjson.CodecError):
+        rrjson.decode({"$type": "cdouble", "$value": {"real": 1, "imag": 2, "x": 3}})
+    with pytest.raises(rrjson.CodecError):
+        rrjson.decode({"$type": "double[*]", "$value": {"dims": [1], "array": [1], "$u": 1}})
+
+
+def message_doc(entries, **header):
+    return {"$type": "$message", "$value": {"Header": header, "Entries": entries}}
+
+
+def test_message_rules(env):
+    el = {"ElementName": "a", "ElementType": 1, "Data": [1.5]}
+    entry = {"EntryType": 1111, "Elements": [el]}
+    rrjson.decode(message_doc([entry]))
+    bad_docs = [
+        # Closed objects
+        message_doc([entry], Note=1), message_doc([{**entry, "EntrySize": 1}]),
+        message_doc([{**entry, "Elements": [{**el, "$note": 1}]}]),
+        {"$type": "$message", "$value": {"Header": {}, "Entries": [], "Note": 1}},
+        # Names and numbers
+        message_doc([{**entry, "Elements": [{**el, "ElementNumber": 1}]}]),
+        message_doc([{**entry, "Elements": [{"ElementNameCode": 1, "ElementNumber": 1, "ElementType": 0, "Data": None}]}]),
+        message_doc([{**entry, "Elements": [{"ElementFlags": 0x05, "ElementType": 0, "Data": None}]}]),
+        # Stated flags must include the flags of the properties present
+        message_doc([{**entry, "Elements": [{**el, "ElementFlags": 0}]}]),
+        message_doc([{**entry, "EntryFlags": 0, "ServicePath": "a"}]),
+        message_doc([entry], MessageFlags=0, Priority=1),
+        # Types and ranges
+        message_doc([{**entry, "EntryType": 1.0}]),
+        message_doc([{**entry, "Error": 65536}]), message_doc([entry], SenderNodeID="reynard"),
+        message_doc([entry], SenderNodeID="{6f1a3c2e-0b4d-4e8f-9a7c-1d2e3f4a5b6c"),
+        message_doc([{**entry, "Elements": [{**el, "ElementType": True}]}]),
+        message_doc([{**entry, "Elements": [{**el, "ElementType": 104}]}]),
+        message_doc([{**entry, "Elements": [{**el, "ElementName": None}]}]),
+        message_doc([entry], MetaData=None), message_doc([{"Elements": []}]), message_doc([{"EntryType": 1}]),
+    ]
+    for d in bad_docs:
+        try:
+            rrjson.decode(json.loads(json.dumps(d)))
+        except rrjson.CodecError:
+            continue
+        pytest.fail(f"accepted {d}")
+    # -0 and 1.0 can only be written in text
+    for text in ['{"EntryType": -0, "Elements": []}', '{"EntryType": 1.0, "Elements": []}',
+                 '{"EntryType": 1, "Elements": [], "EntryFlags": -0}']:
+        with pytest.raises(rrjson.CodecError):
+            rrjson.loads('{"$type": "$messageentry", "$value": %s}' % text)
+    # A flag may be set without its property; a string and its code may both be present
+    m = rrjson.decode(message_doc([{**entry, "EntryFlags": 0x1d, "MemberNameCode": 3, "Elements": [
+        {"ElementFlags": 0x13, "ElementName": "a", "ElementNameCode": 5, "ElementType": 0, "Data": None}]}],
+        MessageFlags=0x09, SenderNodeID="6f1a3c2e-0b4d-4e8f-9a7c-1d2e3f4a5b6c"))
+    assert m.header.MessageFlags == 0x09
+    assert m.entries[0].EntryFlags == 0x1d
+    e = m.entries[0].elements[0]
+    assert (e.ElementFlags, e.ElementName, e.ElementNameCode) == (0x13, "a", 5)
+    # Without stated flags, they are the flags derived from the properties present and the version 2 flags, without
+    # a _STR flag where only its _CODE property is present, so that the core can write version 2 messages
+    def element(**props):
+        return rrjson.decode({"$type": "$messageelement", "$value": {**props, "ElementType": 0, "Data": None}})
+    assert element(ElementNumber=3).ElementFlags == 0x04 | 0x08 | 0x20
+    assert element().ElementFlags == 0x01 | 0x08 | 0x20
+    assert element(ElementNameCode=3, ElementTypeNameCode=4).ElementFlags == 0x02 | 0x10 | 0x20
+    assert element(ElementName="a", Extended="AA==").ElementFlags == 0x01 | 0x08 | 0x20 | 0x80
+    m = rrjson.decode(message_doc([{"EntryType": 1, "MemberNameCode": 2, "Elements": []}, entry]))
+    assert m.header.MessageFlags == 0x01 | 0x02 | 0x10 | 0x40
+    assert m.entries[0].EntryFlags == 0x01 | 0x08 | 0x10 | 0x20 | 0x40
+    assert m.entries[1].EntryFlags == 0x01 | 0x04 | 0x10 | 0x20 | 0x40
+    # A hand-written message without flags, as a library without version 4 writes, can be written as version 2 and 4
+    hand = message_doc([{"EntryType": 1111, "ServicePath": "reynard", "MemberName": "state", "Elements": [el]}])
+    m = rrjson.decode(hand)
+    # Messages that start with the version 2 flags, as those the core builds do, are written without flags
+    written = rrjson.encode(m)
+    assert "MessageFlags" not in written["$value"]["Header"]
+    assert "EntryFlags" not in written["$value"]["Entries"][0]
+    assert "ElementFlags" not in written["$value"]["Entries"][0]["Elements"][0]
+    v2 = bytes(RRP.MessageToBytes(m, 2))
+    assert rrjson.encode(RRP.MessageFromBytes(v2)) == written
+    # Version 4 serialization recomputes the header flags, here leaving out META_INFO and MULTIPLE_ENTRIES
+    v4 = RRP.MessageFromBytes(RRP.MessageToBytes(m, 4))
+    assert v4.header.MessageFlags == 0x03
+    # Properties the bindings cannot hold
+    for d in [message_doc([entry], StringTable=[{"Code": 1, "Value": "a"}]),
+              message_doc([{**entry, "ServicePathCode": 3}])]:
+        with pytest.raises(rrjson.CodecError, match="bindings"):
+            rrjson.decode(d)

@@ -6,7 +6,7 @@
 #
 #   RR_SOURCE              robotraconteur/robotraconteur                 (test/robdef)
 #   RR_STANDARD_ROBDEF     robotraconteur/robotraconteur_standard_robdef (group1, group2)
-#   RR_STANDARDS           robotraconteur/robotraconteur_standards       (draft/robotraconteur.schema.json)
+#   RR_STANDARDS           robotraconteur/robotraconteur_standards       (draft/robotraconteur.schema.json, schema/tests)
 set -e
 cd "$(dirname "$0")"
 [ -f local.env ] && . ./local.env
@@ -20,6 +20,8 @@ done
 # The draft schema is optional: without it, the check that the bundled copy matches is skipped
 SCHEMA_MOUNT=""
 [ -d "$RR_STANDARDS/draft" ] && SCHEMA_MOUNT="-v $(realpath "$RR_STANDARDS/draft"):/schema:ro"
+# So are the shared test cases of the standard: without them, tests/test_standard_cases.py is skipped
+[ -d "$RR_STANDARDS/schema/tests" ] && SCHEMA_MOUNT="$SCHEMA_MOUNT -v $(realpath "$RR_STANDARDS/schema/tests"):/standard-cases:ro"
 
 podman build -q -t rr-json-dev . >/dev/null
 # shellcheck disable=SC2086

@@ -18,7 +18,7 @@ from .message_codec import (element_from_json, element_to_json, entry_from_json,
                             message_to_json)
 from .schema_gen import BASE, SCHEMA_PREFIX, VERSION
 from .types import TypeRegistry, parse_type
-from .value_codec import Codec, CodecError, check_json, is_envelope
+from .value_codec import ROOT_KEYS, Codec, CodecError, check_json, is_envelope
 
 ROBDEF_KEY = "$robotraconteur-robdef"
 MESSAGE_TYPES = ("$message", "$messageentry", "$messageelement")
@@ -86,22 +86,27 @@ def encode(value, type=None, *, node=None, reg=None, b64=False, compact=False, r
 def schema_version(doc):
     """The (major, minor) version given by the document's $schema, or None if it does not give one.
 
-    Raises CodecError for a Robot Raconteur schema URI whose major version this package does not support.
+    $schema is compared as a string. Only a URI that starts with exactly https://robotraconteur.com/schemas/json/
+    gives a version: the text after it must be <major>.<minor>/, each one or more decimal digits. Any minor version is
+    accepted, since minor versions do not change the encoding. Any other string is the URI of another schema, and a
+    document with no $schema or another schema is a version 1 document.
+
+    Raises CodecError if $schema is not a string, or is a Robot Raconteur schema URI without a version or with a major
+    version this package does not support.
     """
-    uri = doc.get("$schema") if isinstance(doc, dict) else None
-    if uri is None:
+    if not isinstance(doc, dict) or "$schema" not in doc:
         return None
+    uri = doc["$schema"]
     if not isinstance(uri, str):
         raise CodecError("$schema", "expected a URI string")
     if not uri.startswith(SCHEMA_PREFIX):
         return None
-    m = re.match(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)/", uri[len(SCHEMA_PREFIX):])
+    m = re.match(r"([0-9]+)\.([0-9]+)/", uri[len(SCHEMA_PREFIX):])
     if not m:
         raise CodecError("$schema", f"no version in Robot Raconteur schema URI {uri!r}")
-    major, minor = int(m.group(1)), int(m.group(2))
-    if major != int(VERSION.split(".")[0]):
-        raise CodecError("$schema", f"unsupported version {major}.{minor}; this reader supports {VERSION}")
-    return major, minor
+    if m.group(1) != VERSION.split(".")[0]:
+        raise CodecError("$schema", f"unsupported version {m.group(1)}.{m.group(2)}; this reader supports {VERSION}")
+    return int(m.group(1)), int(m.group(2))
 
 
 
@@ -118,6 +123,9 @@ def decode(doc, type=None, *, node=None, reg=None):
     if not isinstance(doc, dict) or not isinstance(doc.get("$type"), str):
         raise CodecError("", "the document root must be an envelope with $type")
     check_json(doc)
+    for k in doc:
+        if not k.startswith("$"):
+            raise CodecError("", f"the root envelope has a property without $, {k!r}")
     schema_version(doc)
     if ROBDEF_KEY in doc:
         texts = doc[ROBDEF_KEY]
@@ -133,30 +141,31 @@ def decode(doc, type=None, *, node=None, reg=None):
             node.RegisterServiceTypes(new)
             reg = None
     reg = reg or TypeRegistry.from_node(node)
+    codec = Codec(reg)
 
     tname = doc["$type"]
     want_varvalue = type == "varvalue"
     if want_varvalue and tname in MESSAGE_TYPES:
         raise CodecError("", f"{tname} is not a varvalue")
     if type is not None and not want_varvalue and (tname != type if tname.startswith("$") or type.startswith("$")
-                             else parse_type(tname) != parse_type(type)):
+                             else codec.parse_type(tname) != parse_type(type)):
         raise CodecError("", f"$type {tname!r} does not match the expected type {type!r}")
     if tname in MESSAGE_TYPES:
-        if "$value" not in doc:
-            raise CodecError("", f"{tname} needs $value")
+        if "$value" not in doc or "$b64value" in doc:
+            raise CodecError("", f"{tname} needs $value, and cannot be written in base64")
         if tname == "$message":
             return message_from_json(doc["$value"])
         if tname == "$messageentry":
             return entry_from_json(doc["$value"])
         return to_swig(element_from_json(doc["$value"]))
-    try:
-        t = parse_type(tname)
-    except (ValueError, TypeError):
-        raise CodecError("", f"invalid $type {tname!r}") from None
+    if tname.startswith("$"):
+        raise CodecError("", f"unknown $type {tname!r}")
+    t = codec.parse_type(tname)
     if t.base == "varvalue" and not t.array and not t.container:
         raise CodecError("", "the document root $type must be the type of the value, not varvalue")
-    root = {k: v for k, v in doc.items() if k != ROBDEF_KEY}
-    e = Codec(reg).from_json(root, t)
+    # $schema and $robotraconteur-robdef belong to the root; every other envelope is checked to have neither
+    root = {k: v for k, v in doc.items() if k not in ROOT_KEYS}
+    e = codec.from_json(root, t)
     value = U.UnpackMessageElement(to_swig(e), str(t), None, node)
     return VarValue(value, str(t)) if want_varvalue else value
 
@@ -176,11 +185,25 @@ def _no_duplicates(pairs):
     return d
 
 
+def _parse_int(s):
+    """JSON integers. -0 and very long integers are kept as Decimal: readers reject -0 as an integer, but read it as
+    negative zero for a floating point number, and int() refuses very long strings"""
+    if s == "-0" or len(s) > 40:
+        return Decimal(s)
+    return int(s)
+
+
+def _no_constants(name):
+    raise CodecError("", f"{name} is not JSON: write NaN and the infinities as strings")
+
+
 def loads(text, type=None, *, node=None, reg=None):
     """The value held by a JSON document given as text. See decode. Duplicate property names are rejected."""
     try:
-        # Decimals are kept exact, so that single values are rounded once, straight to single
-        doc = json.loads(text, object_pairs_hook=_no_duplicates, parse_float=Decimal)
+        # Decimals are kept exact, so that single values are rounded once, straight to single, and so that numbers
+        # written with a fraction or exponent are not taken for integers
+        doc = json.loads(text, object_pairs_hook=_no_duplicates, parse_float=Decimal, parse_int=_parse_int,
+                         parse_constant=_no_constants)
     except RecursionError:
         raise CodecError("", "JSON nested too deeply") from None
     return decode(doc, type, node=node, reg=reg)
