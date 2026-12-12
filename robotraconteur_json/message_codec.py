@@ -263,6 +263,10 @@ def entry_to_json(m, b64=False, compact=False):
         j["MetaData"] = m.MetaData
     if flags & 0x80:
         j["Extended"] = base64.b64encode(bytes(m.Extended[i] for i in range(len(m.Extended)))).decode()
+    # An entry has a service path and a member name, as the string or its code. The bindings cannot hold
+    # ServicePathCode, so an entry with only that code cannot be written.
+    if "ServicePath" not in j or not ("MemberName" in j or "MemberNameCode" in j):
+        raise CodecError("", "a message entry must have a service path and a member name")
     if not compact and entry_reader_flags(j) != flags:
         j = {"EntryFlags": flags, **j}
     els = m.elements
@@ -278,6 +282,10 @@ def entry_from_json(j, path=""):
 def _entry_from_json(j, path):
     _check_object(j, ENTRY_PROPS, ("EntryType", "Elements"), path, "message entry")
     derived = sum(bit for key, bit in ENTRY_FIELDS if key in j)
+    if not ("ServicePath" in j or "ServicePathCode" in j):
+        raise CodecError(path, "an entry must have ServicePath or ServicePathCode")
+    if not ("MemberName" in j or "MemberNameCode" in j):
+        raise CodecError(path, "an entry must have MemberName or MemberNameCode")
     if "EntryFlags" in j:
         _check_flags(j["EntryFlags"], derived, path, "EntryFlags")
     m = RRP.MessageEntry()

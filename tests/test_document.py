@@ -556,7 +556,7 @@ def message_doc(entries, **header):
 
 def test_message_rules(env):
     el = {"ElementName": "a", "ElementType": 1, "Data": [1.5]}
-    entry = {"EntryType": 1111, "Elements": [el]}
+    entry = {"EntryType": 1111, "ServicePath": "", "MemberName": "", "Elements": [el]}
     rrjson.decode(message_doc([entry]))
     bad_docs = [
         # Closed objects
@@ -581,6 +581,9 @@ def test_message_rules(env):
         message_doc([{**entry, "Elements": [{**el, "ElementType": 104}]}]),
         message_doc([{**entry, "Elements": [{**el, "ElementName": None}]}]),
         message_doc([entry], MetaData=None), message_doc([{"Elements": []}]), message_doc([{"EntryType": 1}]),
+        # An entry has a service path and a member name
+        message_doc([{"EntryType": 1, "Elements": []}]), message_doc([{"EntryType": 1, "ServicePath": "", "Elements": []}]),
+        message_doc([{"EntryType": 1, "MemberName": "", "Elements": []}]),
     ]
     for d in bad_docs:
         try:
@@ -589,8 +592,9 @@ def test_message_rules(env):
             continue
         pytest.fail(f"accepted {d}")
     # -0 and 1.0 can only be written in text
-    for text in ['{"EntryType": -0, "Elements": []}', '{"EntryType": 1.0, "Elements": []}',
-                 '{"EntryType": 1, "Elements": [], "EntryFlags": -0}']:
+    for text in ['{"EntryType": -0, "ServicePath": "", "MemberName": "", "Elements": []}',
+                 '{"EntryType": 1.0, "ServicePath": "", "MemberName": "", "Elements": []}',
+                 '{"EntryType": 1, "ServicePath": "", "MemberName": "", "Elements": [], "EntryFlags": -0}']:
         with pytest.raises(rrjson.CodecError):
             rrjson.loads('{"$type": "$messageentry", "$value": %s}' % text)
     # A flag may be set without its property; a string and its code may both be present
@@ -609,7 +613,7 @@ def test_message_rules(env):
     assert element(ElementName="").ElementFlags == 0x01 | 0x08 | 0x20
     assert element(ElementNameCode=3, ElementTypeNameCode=4).ElementFlags == 0x02 | 0x10 | 0x20
     assert element(ElementName="a", Extended="AA==").ElementFlags == 0x01 | 0x08 | 0x20 | 0x80
-    m = rrjson.decode(message_doc([{"EntryType": 1, "MemberNameCode": 2, "Elements": []}, entry]))
+    m = rrjson.decode(message_doc([{"EntryType": 1, "ServicePath": "", "MemberNameCode": 2, "Elements": []}, entry]))
     assert m.header.MessageFlags == 0x01 | 0x02 | 0x10 | 0x40
     assert m.entries[0].EntryFlags == 0x01 | 0x08 | 0x10 | 0x20 | 0x40
     assert m.entries[1].EntryFlags == 0x01 | 0x04 | 0x10 | 0x20 | 0x40

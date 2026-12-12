@@ -55,7 +55,8 @@ def random_message(env, r: random.Random, ver):
             el = env.codec.from_json(gen.value(t), t)
             el.name = f"p{k}"
             e.elements.append(to_swig(el))
-        e.EntryFlags = V2_ENTRY if ver == 2 else (r.randint(0, 255) & ~0x02) | 0x01
+        # Random flags, but always a service path string (the bindings hold no path code) and a member name.
+        e.EntryFlags = V2_ENTRY if ver == 2 else (r.randint(0, 255) & ~0x02) | 0x01 | r.choice([0x04, 0x08])
         m.entries.append(e)
     if ver == 2:
         h.MessageFlags = V2_HEADER

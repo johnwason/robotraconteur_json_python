@@ -592,9 +592,13 @@
             }
         },
         "messageEntry": {
-            "description": "A message entry. EntryType and Error are the numeric codes of MessageEntryType and MessageErrorType.",
+            "description": "A message entry. EntryType and Error are the numeric codes of MessageEntryType and MessageErrorType. An entry has a service path, as ServicePath or ServicePathCode, and a member name, as MemberName or MemberNameCode.",
             "type": "object",
             "required": ["EntryType", "Elements"],
+            "allOf": [
+                { "anyOf": [{ "required": ["ServicePath"], "properties": { "ServicePath": true } }, { "required": ["ServicePathCode"], "properties": { "ServicePathCode": true } }] },
+                { "anyOf": [{ "required": ["MemberName"], "properties": { "MemberName": true } }, { "required": ["MemberNameCode"], "properties": { "MemberNameCode": true } }] }
+            ],
             "additionalProperties": false,
             "properties": {
                 "EntryFlags": { "$ref": "#/$defs/flags" },
