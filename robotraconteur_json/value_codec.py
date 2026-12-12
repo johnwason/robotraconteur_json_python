@@ -268,6 +268,23 @@ def array_to_b64(a, prim):
     return base64.b64encode(np.ascontiguousarray(a, dtype=DTYPES[PRIMITIVES[prim]]).tobytes()).decode()
 
 
+def b64_policy(b64=False, b64_array_length_threshold=None):
+    """The base64 choice the encoders pass along: True to write all numeric data as $b64value, False for none, or an
+    int, the array length threshold, to write only arrays longer than it. A threshold of None or below 0 is off."""
+    if b64:
+        return True
+    if b64_array_length_threshold is None or b64_array_length_threshold < 0:
+        return False
+    return int(b64_array_length_threshold)
+
+
+def use_b64(policy, count):
+    """True if an array of count elements is written as $b64value under a policy from b64_policy"""
+    if policy is True or policy is False:
+        return policy
+    return count > policy
+
+
 class Codec:
     def __init__(self, registry: TypeRegistry):
         self.reg = registry
@@ -635,9 +652,11 @@ class Codec:
 
     # ================= element to JSON =================
 
-    def to_json(self, e: Element, t: TypeDef, b64=False, in_pod=False):
-        """Convert an element of type t to JSON. With b64, numeric data is written as $b64value"""
-        return self._encode(e, t, b64, in_pod, "")
+    def to_json(self, e: Element, t: TypeDef, b64=False, in_pod=False, b64_array_length_threshold=None):
+        """Convert an element of type t to JSON. With b64, numeric data is written as $b64value. Otherwise, with
+        b64_array_length_threshold, numeric and namedarray arrays with more elements than it are written as
+        $b64value; None or a negative value turns it off"""
+        return self._encode(e, t, b64_policy(b64, b64_array_length_threshold), in_pod, "")
 
     def _encode(self, e, t, b64, in_pod, path):
         if t.base == "varvalue" and not t.container and not t.array:
@@ -692,9 +711,10 @@ class Codec:
                 dims, a = list(t.length), e.data
             else:
                 dims, a = [int(x) for x in e.child("dims").data], e.child("array").data
-            arr = {"$b64value": array_to_b64(a, prim)} if b64 else [scalar_to_json(x, prim) for x in a]
+            arr = {"$b64value": array_to_b64(a, prim)} if use_b64(b64, len(a)) else [scalar_to_json(x, prim) for x in a]
             return {"dims": dims, "array": arr}
-        if b64:
+        # The threshold applies to arrays only; b64=True also writes scalars as $b64value
+        if b64 is True or (t.array is not None and use_b64(b64, len(e.data))):
             return {"$b64value": array_to_b64(e.data, prim)}
         if t.array is None:
             return scalar_to_json(e.data[0], prim)
@@ -737,17 +757,21 @@ class Codec:
         return out
 
     def _encode_namedarray(self, e, t, b64, in_pod):
-        prim, _ = self.reg.namedarray_layout(t.base)
+        prim, k = self.reg.namedarray_layout(t.base)
         if t.array == "multidim":
             if in_pod:
                 dims, arr = list(t.length), e
             else:
                 dims, arr = [int(x) for x in e.child("dims").data], e.child("array")
             flat = arr.child("array").data
-            inner = {"$b64value": array_to_b64(flat, prim)} if b64 else self._namedarray_objects(flat, t.base)
+            if use_b64(b64, len(flat) // k):
+                inner = {"$b64value": array_to_b64(flat, prim)}
+            else:
+                inner = self._namedarray_objects(flat, t.base)
             return {"dims": dims, "array": inner}
         flat = e.child("array").data
-        if b64:
+        # The threshold counts namedarray elements, not numbers
+        if b64 is True or (t.array is not None and use_b64(b64, len(flat) // k)):
             return {"$b64value": array_to_b64(flat, prim)}
         objs = self._namedarray_objects(flat, t.base)
         return objs[0] if t.array is None else objs

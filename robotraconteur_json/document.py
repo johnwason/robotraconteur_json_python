@@ -41,24 +41,29 @@ def _type_names(j, out):
     return out
 
 
-def encode(value, type=None, *, node=None, reg=None, b64=False, compact=False, robdefs=False) -> dict:
+def encode(value, type=None, *, node=None, reg=None, b64=False, compact=False, robdefs=False,
+           b64_array_length_threshold=None) -> dict:
     """A JSON document, as Python objects, holding value.
 
     value is a value of type (a type string such as "double[]" or "experimental.example.MyStruct"), or a
     VarValue with type "varvalue", whose own type becomes the document's $type, or a
     RobotRaconteur Message, MessageEntry or MessageElement, for which type is left out. With b64, numeric data is
-    written as $b64value. With compact, message fields are written only where their flags are set. With robdefs, the
+    written as $b64value. Otherwise, with b64_array_length_threshold, numeric and namedarray arrays, and numeric
+    message element Data, with more elements than it are written as $b64value, and shorter ones in plain form; the
+    length of a namedarray array counts namedarray elements, and that of a multidimensional array all its elements.
+    None or a negative value turns it off. With compact, message fields are written only where their flags are set. With robdefs, the
     service definitions needed to read the document are included in $robotraconteur-robdef. $schema is always
     written first, with the URI of the base schema, which gives the version of the encoding.
     """
     node = _node(node)
     reg = reg or TypeRegistry.from_node(node)
     if isinstance(value, RRP.Message):
-        doc = {"$type": "$message", "$value": message_to_json(value, b64, compact)}
+        doc = {"$type": "$message", "$value": message_to_json(value, b64, compact, b64_array_length_threshold)}
     elif isinstance(value, RRP.MessageEntry):
-        doc = {"$type": "$messageentry", "$value": entry_to_json(value, b64, compact)}
+        doc = {"$type": "$messageentry", "$value": entry_to_json(value, b64, compact, b64_array_length_threshold)}
     elif isinstance(value, RRP.MessageElement):
-        doc = {"$type": "$messageelement", "$value": element_to_json(from_swig(value), b64, compact)}
+        doc = {"$type": "$messageelement",
+               "$value": element_to_json(from_swig(value), b64, compact, b64_array_length_threshold)}
     else:
         if type is None:
             raise TypeError("type is required for a value")
@@ -69,7 +74,7 @@ def encode(value, type=None, *, node=None, reg=None, b64=False, compact=False, r
             if not isinstance(value, VarValue):
                 raise TypeError("a varvalue must be a RobotRaconteur VarValue")
         e = from_swig(U.PackMessageElement(value, str(t), None, node))
-        j = Codec(reg).to_json(e, t, b64)
+        j = Codec(reg).to_json(e, t, b64, b64_array_length_threshold=b64_array_length_threshold)
         if is_envelope(j):
             # A varvalue, or a $b64value: the envelope becomes the root
             doc = {"$type": str(t), **j}
@@ -175,10 +180,20 @@ def decode(doc, type=None, *, node=None, reg=None):
     return VarValue(value, str(t)) if want_varvalue else value
 
 
-def dumps(value, type=None, *, node=None, reg=None, b64=False, compact=False, robdefs=False, **json_kwargs) -> str:
-    """A JSON document holding value, as text. See encode; other keyword arguments go to json.dumps."""
-    return json.dumps(encode(value, type, node=node, reg=reg, b64=b64, compact=compact, robdefs=robdefs),
-                      allow_nan=False, ensure_ascii=False, **json_kwargs)
+def dumps(value, type=None, *, node=None, reg=None, b64=False, compact=False, robdefs=False,
+          b64_array_length_threshold=None, indent=None, **json_kwargs) -> str:
+    """A JSON document holding value, as text. See encode; other keyword arguments go to json.dumps.
+
+    indent None or negative writes the document on one line. 0 writes one element per line with no indentation, and a
+    positive value indents each level by that many spaces; both end the text with a newline, as text files in version
+    control expect.
+    """
+    doc = encode(value, type, node=node, reg=reg, b64=b64, compact=compact, robdefs=robdefs,
+                 b64_array_length_threshold=b64_array_length_threshold)
+    if indent is not None and indent < 0:
+        indent = None
+    text = json.dumps(doc, allow_nan=False, ensure_ascii=False, indent=indent, **json_kwargs)
+    return text if indent is None else text + "\n"
 
 
 def _no_duplicates(pairs):

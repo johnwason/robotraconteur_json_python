@@ -35,12 +35,12 @@ def check_type(env, type_str):
         j = gen.value(t)
         value = U.UnpackMessageElement(to_swig(env.codec.from_json(j, t)), str(t), None, env.node)
         ref = core_bytes(env, value, str(t))
-        for b64 in (False, True):
-            text = rrjson.dumps(value, type_str, reg=env.reg, b64=b64)
+        for opts in ({"b64": False}, {"b64": True}, {"b64_array_length_threshold": 2}):
+            text = rrjson.dumps(value, type_str, reg=env.reg, **opts)
             doc = json.loads(text)
             env.base.validate(doc)
             assert doc["$type"] == str(t)
-            if not b64:
+            if opts == {"b64": False}:
                 assert dumps(doc["$value"]) == dumps(j)
             back = rrjson.loads(text, type_str, reg=env.reg)
             assert core_bytes(env, back, str(t)) == ref
@@ -635,3 +635,55 @@ def test_message_rules(env):
               message_doc([{**entry, "ServicePathCode": 3}])]:
         with pytest.raises(rrjson.CodecError, match="bindings"):
             rrjson.decode(d)
+
+
+def test_b64_array_length_threshold(env):
+    def enc(value, type_str, **kw):
+        return rrjson.encode(value, type_str, reg=env.reg, **kw)
+
+    # Arrays longer than the threshold are written as $b64value, others in plain form
+    assert enc(np.array([1.0, 2.0]), "double[]", b64_array_length_threshold=2)["$value"] == [1, 2]
+    d = enc(np.array([1.0, 2.0, 3.0]), "double[]", b64_array_length_threshold=2)
+    assert "$b64value" in d and "$value" not in d
+    assert rrjson.loads(json.dumps(d)).tolist() == [1, 2, 3]
+    # Off when None or negative, and b64=True wins
+    for kw in ({}, {"b64_array_length_threshold": None}, {"b64_array_length_threshold": -1}):
+        assert enc(np.arange(100.0), "double[]", **kw)["$value"] == list(range(100))
+    assert "$b64value" in enc(np.zeros(0), "double[]", b64=True, b64_array_length_threshold=1000)
+    # Scalars stay plain
+    assert enc(1.5, "double", b64_array_length_threshold=0)["$value"] == 1.5
+    # Multidimensional arrays count all their elements
+    md = np.arange(4.0).reshape(2, 2, order="F")
+    assert "$b64value" in enc(md, "double[*]", b64_array_length_threshold=3)["$value"]["array"]
+    assert sorted(enc(md, "double[*]", b64_array_length_threshold=4)["$value"]["array"]) == [0, 1, 2, 3]
+
+    # Namedarray arrays count namedarray elements, not numbers
+    t = f"{TS3}.vector3[]"
+    v = rrjson.decode({"$type": t, "$value": [{"x": 1, "y": 2, "z": 3}, {"x": 4, "y": 5, "z": 6}]}, reg=env.reg)
+    assert isinstance(enc(v, t, b64_array_length_threshold=2)["$value"], list)
+    d = enc(v, t, b64_array_length_threshold=1)
+    assert "$b64value" in d
+    assert np.array_equal(rrjson.decode(d, t, reg=env.reg), v)
+    tv = f"{TS3}.vector3"
+    v1 = rrjson.decode({"$type": tv, "$value": {"x": 1, "y": 2, "z": 3}}, reg=env.reg)
+    assert enc(v1, tv, b64_array_length_threshold=0)["$value"] == {"x": 1, "y": 2, "z": 3}
+
+    # Message element Data counts its numbers
+    e = env.codec.from_json([1.5, 2.5], rrjson.parse_type("double[]"))
+    assert rrjson.element_to_json(e, b64_array_length_threshold=2)["Data"] == [1.5, 2.5]
+    assert set(rrjson.element_to_json(e, b64_array_length_threshold=1)["Data"]) == {"$b64value"}
+
+
+def test_indent(env):
+    a = np.array([1.0, 2.0])
+    one_line = rrjson.dumps(a, "double[]")
+    assert "\n" not in one_line
+    assert rrjson.dumps(a, "double[]", indent=-1) == one_line
+    lines = rrjson.dumps(a, "double[]", indent=0)
+    assert lines.endswith("}\n")
+    assert '\n"$value": [\n1.0,\n2.0\n]\n' in lines
+    assert not any(x.startswith(" ") for x in lines.splitlines())
+    indented = rrjson.dumps(a, "double[]", indent=2)
+    assert indented.endswith("}\n") and '\n  "$value": [\n    1.0,' in indented
+    for text in (one_line, lines, indented):
+        assert rrjson.loads(text).tolist() == [1, 2]

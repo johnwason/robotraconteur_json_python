@@ -72,8 +72,8 @@ def test_message_roundtrip(env, ver, seed):
     r = random.Random(seed * 10 + ver)
     original = bytes(RRP.MessageToBytes(random_message(env, r, ver), ver))
     m = RRP.MessageFromBytes(original)
-    for b64 in (False, True):
-        j = message_to_json(m, b64=b64)
+    for opts in ({"b64": False}, {"b64": True}, {"b64_array_length_threshold": 3}):
+        j = message_to_json(m, **opts)
         text = json.dumps({"$type": "$message", "$value": j}, allow_nan=False)
         env.base.validate(json.loads(text))
         m2 = message_from_json(json.loads(text)["$value"])

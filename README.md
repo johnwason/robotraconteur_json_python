@@ -35,7 +35,7 @@ s2 = robotraconteur_json.loads(text, "experimental.example.MyStruct")
 
 | Function | Does |
 | --- | --- |
-| `dumps(value, type, *, b64, compact, robdefs, node, reg, **json_kwargs)` | Value to JSON text |
+| `dumps(value, type, *, b64, b64_array_length_threshold, indent, compact, robdefs, node, reg, **json_kwargs)` | Value to JSON text |
 | `loads(text, type=None, *, node, reg)` | JSON text to value |
 | `encode(...)`, `decode(doc, ...)` | The same, with the document as Python dicts and lists |
 
@@ -50,6 +50,13 @@ s2 = robotraconteur_json.loads(text, "experimental.example.MyStruct")
   minor version is read (`schema_version(doc)`). Any other `$schema`, such as a generated schema, or none, is read as
   version 1.
 - `b64=True` writes numeric data as `$b64value`. `compact=True` leaves out message fields that are empty.
+- `b64_array_length_threshold=n` writes numeric and namedarray arrays, and numeric message element `Data`, with more
+  than `n` elements as `$b64value`, and shorter ones in plain form, so small arrays stay readable and large ones
+  compact. A namedarray array counts namedarray elements, and a multidimensional array all its elements. Scalars
+  stay plain. `None` or a negative value, the default, turns it off, and `b64=True` writes everything as
+  `$b64value`. An array that grows past `n` changes form, so a line diff shows all of it changed.
+- `indent` `None` or negative writes one line. `0` writes one element per line with no indentation, for small diffs
+  in version control, and a positive value indents each level by that many spaces. Both end with a newline.
 - `robdefs=True` adds `$robotraconteur-robdef` with the service definitions the document needs, including imports
   and the types of varvalues. `loads` registers any of these the node does not already have, so a fresh node can
   read the document.

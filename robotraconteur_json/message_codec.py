@@ -25,8 +25,8 @@ import RobotRaconteur.RobotRaconteurPython as RRP
 from .element import (DTYPES, EXTENDED, META_INFO, NAME_CODE, NAME_STR, NESTED, NUMBER, TYPE_NAME_CODE,
                       TYPE_NAME_STR, Element, from_swig, to_swig)
 from .types import CODE_TO_NAME
-from .value_codec import (ROOT_KEYS, CodecError, array_to_b64, b64_decode, b64_to_array, check_json,
-                          scalar_from_json, scalar_to_json)
+from .value_codec import (ROOT_KEYS, CodecError, array_to_b64, b64_decode, b64_policy, b64_to_array, check_json,
+                          scalar_from_json, scalar_to_json, use_b64)
 
 SENDABLE = set(range(0, 15)) | NESTED
 NODE_ID = re.compile(r"\{?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}?")
@@ -124,7 +124,14 @@ def element_reader_flags(j):
     return f
 
 
-def element_to_json(e: Element, b64=False, compact=False):
+def element_to_json(e: Element, b64=False, compact=False, b64_array_length_threshold=None):
+    """A message element as JSON. With b64, numeric Data is written as $b64value. Otherwise, with
+    b64_array_length_threshold, numeric Data with more elements than it is written as $b64value; None or a negative
+    value turns it off"""
+    return _element_to_json(e, b64_policy(b64, b64_array_length_threshold), compact)
+
+
+def _element_to_json(e: Element, b64, compact):
     flags = e.flags if e.flags is not None else element_flags_of(e)
     j = {}
     if flags & NAME_STR and not (compact and e.name in (None, "") and e.number is not None):
@@ -147,14 +154,17 @@ def element_to_json(e: Element, b64=False, compact=False):
     if not compact and element_reader_flags(j) != flags:
         j = {"ElementFlags": flags, **j}
     if e.type in NESTED:
-        j["Data"] = [element_to_json(c, b64, compact) for c in e.data]
+        j["Data"] = [_element_to_json(c, b64, compact) for c in e.data]
     elif e.type == 0:
         j["Data"] = None
     elif e.type == 11:
         j["Data"] = e.data
     else:
         prim = CODE_TO_NAME[e.type]
-        j["Data"] = {"$b64value": array_to_b64(e.data, prim)} if b64 else [scalar_to_json(x, prim) for x in e.data]
+        if use_b64(b64, len(e.data)):
+            j["Data"] = {"$b64value": array_to_b64(e.data, prim)}
+        else:
+            j["Data"] = [scalar_to_json(x, prim) for x in e.data]
     return j
 
 
@@ -246,7 +256,8 @@ def entry_reader_flags(j):
     return f
 
 
-def entry_to_json(m, b64=False, compact=False):
+def entry_to_json(m, b64=False, compact=False, b64_array_length_threshold=None):
+    """A message entry as JSON. See element_to_json for b64 and b64_array_length_threshold"""
     flags = m.EntryFlags
     j = {"EntryType": m.EntryType}
     if flags & 0x01:
@@ -270,7 +281,8 @@ def entry_to_json(m, b64=False, compact=False):
     if not compact and entry_reader_flags(j) != flags:
         j = {"EntryFlags": flags, **j}
     els = m.elements
-    j["Elements"] = [element_to_json(from_swig(els[i]), b64, compact) for i in range(len(els))]
+    j["Elements"] = [element_to_json(from_swig(els[i]), b64, compact, b64_array_length_threshold)
+                     for i in range(len(els))]
     return j
 
 
@@ -322,7 +334,8 @@ def _header_flags(h, entry_count):
     return f
 
 
-def message_to_json(m, b64=False, compact=False):
+def message_to_json(m, b64=False, compact=False, b64_array_length_threshold=None):
+    """A message as JSON. See element_to_json for b64 and b64_array_length_threshold"""
     h = m.header
     flags = h.MessageFlags
     j = {}
@@ -345,7 +358,8 @@ def message_to_json(m, b64=False, compact=False):
     entries = m.entries
     if _header_flags(j, len(entries)) | V2_HEADER_FLAGS != flags:
         j = {"MessageFlags": flags, **j}
-    return {"Header": j, "Entries": [entry_to_json(entries[i], b64, compact) for i in range(len(entries))]}
+    return {"Header": j, "Entries": [entry_to_json(entries[i], b64, compact, b64_array_length_threshold)
+                                     for i in range(len(entries))]}
 
 
 def message_from_json(j):
