@@ -25,6 +25,22 @@ def _pattern(name):
     return name.replace(".", r"\.")
 
 
+# Every schema object that uses a keyword for one JSON type, such as "properties", "items" or "pattern", also states that
+# type, so that validators with a strict mode, such as Ajv, accept the schema. Lists and maps may be null, so their items
+# are checked in an "anyOf" with null.
+
+def _string_pattern(regex):
+    return {"type": "string", "pattern": regex}
+
+
+def _list_of(item):
+    return {"anyOf": [{"type": "null"}, {"type": "array", "items": item}]}
+
+
+def _map_of(item):
+    return {"anyOf": [{"type": "null"}, {"type": "object", "additionalProperties": item}]}
+
+
 class SchemaGenerator:
     """unknown_types says what a varvalue whose type is a name that the service definitions checked do not define
     does: "accept" it without checking its value, the default, or "reject" it."""
@@ -53,6 +69,7 @@ class SchemaGenerator:
             "title": str(t),
             "description": f"Robot Raconteur JSON documents of type {t}.",
             "$ref": BASE,
+            "type": "object",
         }
         if not self._b64(t):
             s["required"] = ["$value"]
@@ -89,14 +106,15 @@ class SchemaGenerator:
         type_test = {"const": str(t)}
         if t.array == "array" and not t.container:
             # The "$type" of an array may state any length: the value is checked against the declared type
-            type_test = {"pattern": "^" + _pattern(t.base) + ARRAY_SUFFIX + "$"}
+            type_test = _string_pattern("^" + _pattern(t.base) + ARRAY_SUFFIX + "$")
         return self._either(plain, type_test, b64)
 
     @staticmethod
     def _either(plain, type_test, b64):
         if isinstance(type_test, str):
             type_test = {"const": type_test}
-        env = {**ref("envelope" if b64 else "valueEnvelope"), "properties": {"$type": type_test, "$value": plain}}
+        env = {**ref("envelope" if b64 else "valueEnvelope"), "type": "object",
+               "properties": {"$type": type_test, "$value": plain}}
         return {"anyOf": [plain, env]}
 
     @staticmethod
@@ -114,13 +132,13 @@ class SchemaGenerator:
         if t.container:
             item = self.value(t.item())
             if t.container == "list":
-                return {**ref("list"), "items": item}
-            return {**ref("mapInt32" if t.container == "map_int32" else "mapString"), "additionalProperties": item}
+                return {**ref("list"), **_list_of(item)}
+            return {**ref("mapInt32" if t.container == "map_int32" else "mapString"), **_map_of(item)}
         element = self._element(t)
         if t.array is None:
             return element
         if t.array == "array":
-            s = {**ref("array"), "items": element}
+            s = {**ref("array"), "type": "array", "items": element}
             n = t.length[0] if t.length else 0
             if n:
                 if not t.varlen:
@@ -130,7 +148,8 @@ class SchemaGenerator:
         inner = {"type": "array", "items": element}
         # The array may be in an envelope, whose $type is the element type as a variable length array, with base64
         # for numbers and namedarrays
-        s = {**ref("multidimarray"), "properties": {"array": self._either(inner, t.base + "[]", self._kind(t) != "pod")}}
+        s = {**ref("multidimarray"), "type": "object",
+             "properties": {"array": self._either(inner, t.base + "[]", self._kind(t) != "pod")}}
         if t.varlen:
             return s
         inner.update(minItems=t.count, maxItems=t.count)
@@ -156,7 +175,8 @@ class SchemaGenerator:
         if nt.kind == "enum":
             self.defs[name] = ref("enumValue")
             return
-        s = self.defs[name] = {**ref("structure" if nt.kind == "struct" else nt.kind)}
+        s = self.defs[name] = {**ref("structure" if nt.kind == "struct" else nt.kind),
+                               "type": ["object", "null"] if nt.kind == "struct" else "object"}
         field_of = None if nt.kind == "struct" else nt.kind
         s["properties"] = {f: self.value(ft, field_of) for f, ft in nt.fields}
         s["required"] = [f for f, _ in nt.fields]
@@ -171,22 +191,22 @@ class SchemaGenerator:
         r = {"$ref": "#/$defs/varvalue"}
         if "varvalue" in self.defs:
             return r
-        s = self.defs["varvalue"] = {**ref("varvalue")}
+        s = self.defs["varvalue"] = {**ref("varvalue"), "type": ["object", "null"]}
         rules = s["allOf"] = []
 
         def rule(type_test, then):
             rules.append({"if": {"required": ["$type"], "properties": {"$type": type_test}}, "then": then})
 
-        rule({"const": "varvalue{list}"}, {"properties": {"$value": {"items": r}}})
-        rule({"const": "varvalue{int32}"}, {"properties": {"$value": {"additionalProperties": r}}})
-        rule({"const": "varvalue{string}"}, {"properties": {"$value": {"additionalProperties": r}}})
+        rule({"const": "varvalue{list}"}, {"properties": {"$value": _list_of(r)}})
+        rule({"const": "varvalue{int32}"}, {"properties": {"$value": _map_of(r)}})
+        rule({"const": "varvalue{string}"}, {"properties": {"$value": _map_of(r)}})
         for service in self.services:
             names = self._names(service)
             if self.unknown_types == "reject":
                 # A type of this service definition must be one that it defines
                 known = "|".join(_pattern(n) for n in names)
-                rule({"pattern": "^" + _pattern(service) + r"\.[a-zA-Z0-9_]+(?:\[|\{|$)"},
-                     {"properties": {"$type": {"pattern": "^(?:" + known + r")(?:\[|\{|$)"} if names else False}})
+                rule(_string_pattern("^" + _pattern(service) + r"\.[a-zA-Z0-9_]+(?:\[|\{|$)"),
+                     {"properties": {"$type": _string_pattern("^(?:" + known + r")(?:\[|\{|$)") if names else False}})
             # Otherwise a type that the service definition does not define, such as one that a newer version of it
             # adds, has no rule here, and is accepted without being checked
             for name in names:
@@ -202,22 +222,23 @@ class SchemaGenerator:
         forms = [("", element, kind == "namedarray")]
         if kind in ("pod", "namedarray"):
             array = {"type": "array", "items": element}
-            multidim = {**ref("multidimarray"), "properties": {"array": self._either(array, name + "[]", kind != "pod")}}
+            multidim = {**ref("multidimarray"), "type": "object",
+                        "properties": {"array": self._either(array, name + "[]", kind != "pod")}}
             forms.append((ARRAY_SUFFIX, array, kind == "namedarray"))
             forms.append((MULTIDIM_SUFFIX, multidim, False))
         else:
             # Structures and enums cannot be arrays
-            rule({"pattern": "^" + _pattern(name) + r"\["}, {"properties": {"$type": False}})
+            rule(_string_pattern("^" + _pattern(name) + r"\["), {"properties": {"$type": False}})
         for suffix, plain, b64 in forms:
             type_pattern = "^" + _pattern(name) + suffix
             then = {"properties": {"$value": plain}}
             if not b64:
                 then["required"] = ["$value"]
-            rule({"pattern": type_pattern + "$"}, then)
+            rule(_string_pattern(type_pattern + "$"), then)
             # The items of a list or map may be envelopes
-            env = {**ref("envelope" if b64 else "valueEnvelope"),
-                   "properties": {"$type": {"pattern": type_pattern + "$"}, "$value": plain}}
+            env = {**ref("envelope" if b64 else "valueEnvelope"), "type": "object",
+                   "properties": {"$type": _string_pattern(type_pattern + "$"), "$value": plain}}
             item = {"anyOf": [plain, env]}
-            rule({"pattern": type_pattern + r"\{list\}$"}, {"properties": {"$value": {"items": item}}})
-            rule({"pattern": type_pattern + r"\{(?:int32|string)\}$"},
-                 {"properties": {"$value": {"additionalProperties": item}}})
+            rule(_string_pattern(type_pattern + r"\{list\}$"), {"properties": {"$value": _list_of(item)}})
+            rule(_string_pattern(type_pattern + r"\{(?:int32|string)\}$"),
+                 {"properties": {"$value": _map_of(item)}})
