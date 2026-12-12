@@ -13,7 +13,7 @@ from fractions import Fraction
 import numpy as np
 
 from .element import DTYPES, Element
-from .types import KEYWORDS, NUMERIC, PRIMITIVES, TypeDef, TypeRegistry, parse_type
+from .types import NUMERIC, PRIMITIVES, TypeDef, TypeRegistry, is_reserved_name, parse_type
 
 FLOAT_NAMES = {"NaN": math.nan, "Infinity": math.inf, "-Infinity": -math.inf}
 INT_RANGES = {
@@ -160,8 +160,8 @@ SAFE_INT = 2**53 - 1
 
 
 def is_field_name(k) -> bool:
-    """Whether k is a NAME of the service definition grammar: an identifier that is not a keyword"""
-    return FIELD_NAME.fullmatch(k) is not None and k not in KEYWORDS
+    """Whether k is a NAME of the service definition grammar: an identifier that is not a keyword or reserved"""
+    return FIELD_NAME.fullmatch(k) is not None and not is_reserved_name(k)
 
 
 def check_json(v, path=""):

@@ -142,6 +142,8 @@ def element_to_json(e: Element, b64=False, compact=False):
         j["MetaData"] = e.meta_data
     if flags & EXTENDED:
         j["Extended"] = base64.b64encode(e.extended).decode()
+    if not ("ElementName" in j or "ElementNameCode" in j or "ElementNumber" in j):
+        raise CodecError("", "a message element must have a name or a number")
     if not compact and element_reader_flags(j) != flags:
         j = {"ElementFlags": flags, **j}
     if e.type in NESTED:
@@ -210,6 +212,8 @@ def _element_from_json(j, path) -> Element:
         raise CodecError(path, f"ElementType {t} is not a type code that is sent in messages")
     derived = element_flags(j)
     flags = j.get("ElementFlags", element_reader_flags(j))
+    if not derived & (NAME_STR | NAME_CODE | NUMBER):
+        raise CodecError(path, "an element must have ElementName, ElementNameCode or ElementNumber")
     if derived & NUMBER and derived & (NAME_STR | NAME_CODE):
         raise CodecError(path, "an element has a name or a number, not both")
     if "ElementFlags" in j:

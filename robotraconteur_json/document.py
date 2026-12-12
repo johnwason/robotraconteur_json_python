@@ -132,9 +132,14 @@ def decode(doc, type=None, *, node=None, reg=None):
         if not isinstance(texts, list) or not all(isinstance(x, str) for x in texts):
             raise CodecError(ROBDEF_KEY, "expected a list of service definition strings")
         new = []
+        names = set()
         for text in texts:
             d = RRP.ServiceDefinition()
             d.FromString(text)
+            # Two embedded service definitions must not have the same name
+            if d.Name in names:
+                raise CodecError(ROBDEF_KEY, f"duplicate service definition {d.Name!r}")
+            names.add(d.Name)
             if not node.IsServiceTypeRegistered(d.Name):
                 new.append(text)
         if new:

@@ -18,7 +18,7 @@
             "items": { "type": "string", "pattern": "^(?:[ \\t\\r\\n]|#[^\\n]*\\n)*service[ \\t]", "description": "The text of a service definition. Blank lines and comments may come before the service statement." }
         },
         "typeString": {
-            "description": "A Robot Raconteur type, as written in a service definition, with every named type fully qualified: a VALUE_TYPE of the service definition grammar whose named types are QUALIFIED_NAMEs. The pattern does not check that the parts of a name are not keywords, since that needs lookahead; such a name cannot be defined, so readers reject it as an unknown type. Examples: \"double\", \"int32[3]\", \"uint8[*]\", \"string{list}\", \"com.robotraconteur.geometry.Pose[]\", \"varvalue{string}\". The type must be concrete: \"varvalue\" alone, \"void\", object types and the generator container are not allowed. Strings and varvalue cannot be arrays, array lengths and dimensions are greater than zero without leading zeros, a multidimensional array may have any number of dimensions, with one fixed dimension written with a trailing comma, as in \"double[3,]\", and no trailing comma after two or more dimensions, so \"double[2,3,]\" is not allowed, and structures and enums cannot be arrays, though they may be held in containers, as in service definitions.",
+            "description": "A Robot Raconteur type, as written in a service definition, with every named type fully qualified: a VALUE_TYPE of the service definition grammar whose named types are QUALIFIED_NAMEs. The pattern does not check that the parts of a name are not keywords or other reserved names, since that needs lookahead; such a name cannot be defined, so readers reject it as an unknown type. Examples: \"double\", \"int32[3]\", \"uint8[*]\", \"string{list}\", \"com.robotraconteur.geometry.Pose[]\", \"varvalue{string}\". The type must be concrete: \"varvalue\" alone, \"void\", object types and the generator container are not allowed. Strings and varvalue cannot be arrays, array lengths and dimensions are greater than zero without leading zeros, a multidimensional array may have any number of dimensions, with one fixed dimension written with a trailing comma, as in \"double[3,]\", and no trailing comma after two or more dimensions, so \"double[2,3,]\" is not allowed, and structures and enums cannot be arrays, though they may be held in containers, as in service definitions.",
             "type": "string",
             "pattern": "^(?:string|varvalue|(?:double|single|u?int(?:8|16|32|64)|cdouble|csingle|bool|[a-zA-Z](?:[a-zA-Z0-9_]*[a-zA-Z0-9])?(?:\\.[a-zA-Z](?:[a-zA-Z0-9_]*[a-zA-Z0-9])?)+)(?:\\[(?:[1-9][0-9]*(?:-|,)?|\\*|[1-9][0-9]*(?:,[1-9][0-9]*)+)?\\])?)(?:\\{(?:list|int32|string)\\})?$",
             "not": { "anyOf": [{ "enum": ["varvalue"] }, { "pattern": "[\\n\\r\u0085\u2028\u2029]$" }] }
@@ -486,20 +486,28 @@
             "description": "The keywords of service definitions. A name, such as the name of a field, cannot be a keyword. Map keys are not names, and may be any string.",
             "enum": ["object", "end", "option", "service", "struct", "import", "implements", "field", "property", "function", "event", "objref", "pipe", "callback", "wire", "memory", "void", "int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64", "single", "double", "string", "varvalue", "varobject", "exception", "using", "constant", "enum", "pod", "namedarray", "cdouble", "csingle", "bool", "stdver"]
         },
+        "reservedFieldName": {
+            "description": "Identifiers that are not valid names in service definitions, so cannot be the name of a field: the keywords, \"this\", \"self\" and \"Me\", and names that start with \"rr\", \"robotraconteur\", \"get_\", \"set_\" or \"async_\" in any upper and lower case combination.",
+            "anyOf": [
+                { "$ref": "#/$defs/keyword" },
+                { "enum": ["this", "self", "Me"] },
+                { "type": "string", "pattern": "^(?:[Rr][Rr]|[Rr][Oo][Bb][Oo][Tt][Rr][Aa][Cc][Oo][Nn][Tt][Ee][Uu][Rr]|[Gg][Ee][Tt]_|[Ss][Ee][Tt]_|[Aa][Ss][Yy][Nn][Cc]_)" }
+            ]
+        },
         "structure": {
-            "description": "A structure, or null: an object with one property for each field, named as in the service definition. Property order is not significant. A property name must be a valid name: an identifier that is not a keyword of service definitions, even where it is not a field of the type. Writers include every field, and readers reject a missing field. Readers ignore properties that are not fields of the type, so that documents written with a newer service definition that adds fields can still be read. Generated schemas set \"properties\" and \"required\".",
+            "description": "A structure, or null: an object with one property for each field, named as in the service definition. Property order is not significant. A property name must be a valid name: an identifier that is not a keyword of service definitions or another reserved name (\"reservedFieldName\"), even where it is not a field of the type. Writers include every field, and readers reject a missing field. Readers ignore properties that are not fields of the type, so that documents written with a newer service definition that adds fields can still be read. Generated schemas set \"properties\" and \"required\".",
             "type": ["object", "null"],
-            "propertyNames": { "pattern": "^[a-zA-Z](?:[a-zA-Z0-9_]*[a-zA-Z0-9])?$", "not": { "anyOf": [{ "pattern": "[\\n\\r\u0085\u2028\u2029]$" }, { "$ref": "#/$defs/keyword" }] } }
+            "propertyNames": { "pattern": "^[a-zA-Z](?:[a-zA-Z0-9_]*[a-zA-Z0-9])?$", "not": { "anyOf": [{ "pattern": "[\\n\\r\u0085\u2028\u2029]$" }, { "$ref": "#/$defs/reservedFieldName" }] } }
         },
         "pod": {
             "description": "A pod: an object with one property for each field, with the same rules as a structure, except that a pod must not be null.",
             "type": "object",
-            "propertyNames": { "pattern": "^[a-zA-Z](?:[a-zA-Z0-9_]*[a-zA-Z0-9])?$", "not": { "anyOf": [{ "pattern": "[\\n\\r\u0085\u2028\u2029]$" }, { "$ref": "#/$defs/keyword" }] } }
+            "propertyNames": { "pattern": "^[a-zA-Z](?:[a-zA-Z0-9_]*[a-zA-Z0-9])?$", "not": { "anyOf": [{ "pattern": "[\\n\\r\u0085\u2028\u2029]$" }, { "$ref": "#/$defs/reservedFieldName" }] } }
         },
         "namedarray": {
             "description": "A namedarray in plain form: an object with one property for each field, with the same rules as a structure, except that a namedarray must not be null. It may instead be an envelope with \"$b64value\".",
             "type": "object",
-            "propertyNames": { "pattern": "^[a-zA-Z](?:[a-zA-Z0-9_]*[a-zA-Z0-9])?$", "not": { "anyOf": [{ "pattern": "[\\n\\r\u0085\u2028\u2029]$" }, { "$ref": "#/$defs/keyword" }] } }
+            "propertyNames": { "pattern": "^[a-zA-Z](?:[a-zA-Z0-9_]*[a-zA-Z0-9])?$", "not": { "anyOf": [{ "pattern": "[\\n\\r\u0085\u2028\u2029]$" }, { "$ref": "#/$defs/reservedFieldName" }] } }
         },
         "enumValue": {
             "description": "An enum value: its number, as an int32. Names are not written, so that a document does not depend on the names of the service definition it was written with. A number that has no name in the definition is allowed.",
@@ -603,10 +611,11 @@
             }
         },
         "messageElement": {
-            "description": "A message element. An element has a name, as ElementName or ElementNameCode, or an ElementNumber, not both. ElementType is the numeric data type code. Data depends on it: null for void (0); a string for string (11); for numeric types, an array of numbers in the plain form of that type, or an envelope with \"$b64value\", and always an array even for a scalar; and for nested types (101, 102, 103, 108, 109, 110, 111, 115, 116, 117), an array of message elements. Codes that are never sent (104 to 106 and 112 to 114) are not allowed. Since every element states its type, a message can be decoded without service definitions. Each level of elements takes two levels of JSON, the element and its Data array, so the limit of 512 levels of JSON allows about 250 levels of elements.",
+            "description": "A message element. An element has a name, as ElementName or ElementNameCode, or an ElementNumber: at least one of them, and not both a name and a number. ElementType is the numeric data type code. Data depends on it: null for void (0); a string for string (11); for numeric types, an array of numbers in the plain form of that type, or an envelope with \"$b64value\", and always an array even for a scalar; and for nested types (101, 102, 103, 108, 109, 110, 111, 115, 116, 117), an array of message elements. Codes that are never sent (104 to 106 and 112 to 114) are not allowed. Since every element states its type, a message can be decoded without service definitions. Each level of elements takes two levels of JSON, the element and its Data array, so the limit of 512 levels of JSON allows about 250 levels of elements.",
             "type": "object",
             "required": ["ElementType", "Data"],
             "additionalProperties": false,
+            "anyOf": [{ "required": ["ElementName"], "properties": { "ElementName": true } }, { "required": ["ElementNameCode"], "properties": { "ElementNameCode": true } }, { "required": ["ElementNumber"], "properties": { "ElementNumber": true } }],
             "not": { "required": ["ElementNumber"], "properties": { "ElementNumber": true }, "anyOf": [{ "required": ["ElementName"], "properties": { "ElementName": true } }, { "required": ["ElementNameCode"], "properties": { "ElementNameCode": true } }] },
             "properties": {
                 "ElementFlags": { "$ref": "#/$defs/flags" },

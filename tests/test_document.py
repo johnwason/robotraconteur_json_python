@@ -115,6 +115,20 @@ def test_robdefs_embedded(env):
         node.Shutdown()
 
 
+def test_robdefs_duplicate_names(env):
+    # Two embedded service definitions must not have the same name
+    doc = json.loads(rrjson.dumps(1.0, "double", robdefs=True))
+    robdef = "service experimental.dup\nstruct S\n    field double x\nend\n"
+    doc["$robotraconteur-robdef"] = [robdef, robdef.replace("double x", "int32 x")]
+    node = RR.RobotRaconteurNode()
+    node.Init()
+    try:
+        with pytest.raises(rrjson.CodecError, match="duplicate service definition"):
+            rrjson.loads(json.dumps(doc), node=node)
+    finally:
+        node.Shutdown()
+
+
 def test_robdefs_from_varvalue(env):
     # Types inside varvalues are found too
     pose = rrjson.parse_type("com.robotraconteur.geometry.Pose")
@@ -197,10 +211,14 @@ def test_unknown_fields_ignored(env):
     # {"$x": 1} has no value, so the schema is stricter than a reader here.
     rrjson.type_validator(env.reg, t).validate({"$type": POSE, "$value": {**newer, "covariance": [1, 2]}})
     assert not rrjson.type_validator(env.reg, t).is_valid({"$type": POSE, "$value": newer})
-    # Their names must be valid field names, which are not keywords
-    for bad in ["end", "double", "_x", "x_", "1x", "x y", "\u00e9"]:
+    # Their names must be valid field names, which are not keywords or other reserved names
+    for bad in ["end", "double", "_x", "x_", "1x", "x y", "\u00e9", "this", "self", "Me", "rrx", "RRx",
+                "RobotRaconteurX", "get_x", "GET_x", "set_x", "async_x"]:
         with pytest.raises(rrjson.CodecError, match="field name"):
             env.codec.from_json({**POSE_OK, bad: 1}, t)
+    # Names that only start like a reserved name are allowed
+    for ok in ["robot", "rate", "getx", "me", "This", "selfie"]:
+        assert env.codec.to_json(env.codec.from_json({**POSE_OK, ok: 1}, t), t) == POSE_OK
     # Namedarrays too
     nt = rrjson.parse_type(f"{TS3}.vector3")
     v = {"x": 1.0, "y": 2.0, "z": 3.0, "w": 4.0}
@@ -442,11 +460,11 @@ def test_strict_base64(env):
     b = rrjson.loads('{"$type": "bool[]", "$b64value": "AAECgP8="}')
     assert b.tolist() == [False, True, True, True, True]
     assert json.loads(rrjson.dumps(b, "bool[]", b64=True))["$b64value"] == "AAEBAQE="
-    e = rrjson.element_from_json({"ElementType": 14, "Data": {"$b64value": "AAI="}})
+    e = rrjson.element_from_json({"ElementName": "x", "ElementType": 14, "Data": {"$b64value": "AAI="}})
     assert e.data.tolist() == [False, True]
     for bad in ["A A", "AAE", "AAF="]:
         with pytest.raises(rrjson.CodecError, match="base64"):
-            rrjson.element_from_json({"ElementType": 0, "Data": None, "Extended": bad})
+            rrjson.element_from_json({"ElementName": "x", "ElementType": 0, "Data": None, "Extended": bad})
 
 
 def test_envelope_places(env):
@@ -548,7 +566,9 @@ def test_message_rules(env):
         # Names and numbers
         message_doc([{**entry, "Elements": [{**el, "ElementNumber": 1}]}]),
         message_doc([{**entry, "Elements": [{"ElementNameCode": 1, "ElementNumber": 1, "ElementType": 0, "Data": None}]}]),
-        message_doc([{**entry, "Elements": [{"ElementFlags": 0x05, "ElementType": 0, "Data": None}]}]),
+        message_doc([{**entry, "Elements": [{"ElementFlags": 0x05, "ElementName": "a", "ElementType": 0, "Data": None}]}]),
+        # An element has a name or a number
+        message_doc([{**entry, "Elements": [{"ElementType": 0, "Data": None}]}]),
         # Stated flags must include the flags of the properties present
         message_doc([{**entry, "Elements": [{**el, "ElementFlags": 0}]}]),
         message_doc([{**entry, "EntryFlags": 0, "ServicePath": "a"}]),
@@ -586,7 +606,7 @@ def test_message_rules(env):
     def element(**props):
         return rrjson.decode({"$type": "$messageelement", "$value": {**props, "ElementType": 0, "Data": None}})
     assert element(ElementNumber=3).ElementFlags == 0x04 | 0x08 | 0x20
-    assert element().ElementFlags == 0x01 | 0x08 | 0x20
+    assert element(ElementName="").ElementFlags == 0x01 | 0x08 | 0x20
     assert element(ElementNameCode=3, ElementTypeNameCode=4).ElementFlags == 0x02 | 0x10 | 0x20
     assert element(ElementName="a", Extended="AA==").ElementFlags == 0x01 | 0x08 | 0x20 | 0x80
     m = rrjson.decode(message_doc([{"EntryType": 1, "MemberNameCode": 2, "Elements": []}, entry]))

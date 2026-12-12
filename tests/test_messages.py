@@ -77,3 +77,22 @@ def test_message_roundtrip(env, ver, seed):
         env.base.validate(json.loads(text))
         m2 = message_from_json(json.loads(text)["$value"])
         assert bytes(RRP.MessageToBytes(m2, ver)) == original
+
+
+def test_element_needs_name_or_number():
+    """A message element has ElementName, ElementNameCode or ElementNumber, when read and when written"""
+    from robotraconteur_json import CodecError
+    from robotraconteur_json.element import Element
+    from robotraconteur_json.message_codec import element_from_json, element_to_json
+
+    for ok in ({"ElementName": "", "ElementType": 0, "Data": None},
+               {"ElementNameCode": 3, "ElementType": 0, "Data": None},
+               {"ElementNumber": 0, "ElementType": 0, "Data": None}):
+        out = element_to_json(element_from_json(ok))
+        assert {k: out[k] for k in ok} == ok
+    for bad in ({"ElementType": 0, "Data": None}, {"ElementFlags": 1, "ElementType": 0, "Data": None}):
+        with pytest.raises(CodecError, match="ElementName, ElementNameCode or ElementNumber"):
+            element_from_json(bad)
+    # An element whose flags give neither a name nor a number cannot be written
+    with pytest.raises(CodecError, match="name or a number"):
+        element_to_json(Element(type=0, data=None, flags=0))

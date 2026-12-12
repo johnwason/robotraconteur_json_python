@@ -56,7 +56,7 @@ def _wrap(def_name, data):
         prim = def_name.split("/")[-1]
         # The base64 envelope of any numeric type: bytes, so that any number of them is a whole number of elements
         code = ELEMENT_CODES.get(prim, ELEMENT_CODES["uint8"])
-        return {"$type": "$messageelement", "$value": {"ElementType": code, "Data": data}}
+        return {"$type": "$messageelement", "$value": {"ElementName": "x", "ElementType": code, "Data": data}}
     return None
 
 

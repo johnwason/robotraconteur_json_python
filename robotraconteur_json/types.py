@@ -32,6 +32,16 @@ KEYWORDS = frozenset(
     "memory void int8 uint8 int16 uint16 int32 uint32 int64 uint64 single double string varvalue varobject exception "
     "using constant enum pod namedarray cdouble csingle bool stdver".split())
 
+# Other names that service definitions reserve: these names, and names that start with these prefixes in any upper and
+# lower case combination
+RESERVED_NAMES = frozenset(("this", "self", "Me"))
+RESERVED_PREFIXES = ("rr", "robotraconteur", "get_", "set_", "async_")
+
+
+def is_reserved_name(name) -> bool:
+    """Whether name is a keyword or another name that service definitions reserve"""
+    return name in KEYWORDS or name in RESERVED_NAMES or name.lower().startswith(RESERVED_PREFIXES)
+
 
 @dataclass(frozen=True)
 class TypeDef:
