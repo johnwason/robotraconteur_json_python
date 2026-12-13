@@ -47,8 +47,9 @@ def encode(value, type=None, *, node=None, reg=None, b64=False, compact=False, r
 
     value is a value of type (a type string such as "double[]" or "experimental.example.MyStruct"), or a
     VarValue with type "varvalue", whose own type becomes the document's $type, or a
-    RobotRaconteur Message, MessageEntry or MessageElement, for which type is left out. With b64, numeric data is
-    written as $b64value. Otherwise, with b64_array_length_threshold, numeric and namedarray arrays, and numeric
+    RobotRaconteur Message, MessageEntry or MessageElement, for which type is left out. With b64, numeric and
+    namedarray arrays, and all numeric message element Data, are written as $b64value; other scalars are always
+    written in plain form. Otherwise, with b64_array_length_threshold, numeric and namedarray arrays, and numeric
     message element Data, with more elements than it are written as $b64value, and shorter ones in plain form; the
     length of a namedarray array counts namedarray elements, and that of a multidimensional array all its elements.
     None or a negative value turns it off. With compact, message fields are written only where their flags are set. With robdefs, the
@@ -184,14 +185,16 @@ def dumps(value, type=None, *, node=None, reg=None, b64=False, compact=False, ro
           b64_array_length_threshold=None, indent=None, **json_kwargs) -> str:
     """A JSON document holding value, as text. See encode; other keyword arguments go to json.dumps.
 
-    indent None or negative writes the document on one line. 0 writes one element per line with no indentation, and a
-    positive value indents each level by that many spaces; both end the text with a newline, as text files in version
-    control expect.
+    indent None or negative writes the document on one line, with no spaces. 0 writes one element per line with no
+    indentation, and a positive value indents each level by that many spaces; both write a space after each colon, and
+    end the text with a newline, as text files in version control expect. The text is the same as the C++ codec
+    writes, so that files do not change when written by the other codec.
     """
     doc = encode(value, type, node=node, reg=reg, b64=b64, compact=compact, robdefs=robdefs,
                  b64_array_length_threshold=b64_array_length_threshold)
     if indent is not None and indent < 0:
         indent = None
+    json_kwargs.setdefault("separators", (",", ":") if indent is None else (",", ": "))
     text = json.dumps(doc, allow_nan=False, ensure_ascii=False, indent=indent, **json_kwargs)
     return text if indent is None else text + "\n"
 

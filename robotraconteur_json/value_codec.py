@@ -653,7 +653,8 @@ class Codec:
     # ================= element to JSON =================
 
     def to_json(self, e: Element, t: TypeDef, b64=False, in_pod=False, b64_array_length_threshold=None):
-        """Convert an element of type t to JSON. With b64, numeric data is written as $b64value. Otherwise, with
+        """Convert an element of type t to JSON. With b64, numeric and namedarray arrays are written as $b64value;
+        scalars are always written in plain form. Otherwise, with
         b64_array_length_threshold, numeric and namedarray arrays with more elements than it are written as
         $b64value; None or a negative value turns it off"""
         return self._encode(e, t, b64_policy(b64, b64_array_length_threshold), in_pod, "")
@@ -713,8 +714,8 @@ class Codec:
                 dims, a = [int(x) for x in e.child("dims").data], e.child("array").data
             arr = {"$b64value": array_to_b64(a, prim)} if use_b64(b64, len(a)) else [scalar_to_json(x, prim) for x in a]
             return {"dims": dims, "array": arr}
-        # The threshold applies to arrays only; b64=True also writes scalars as $b64value
-        if b64 is True or (t.array is not None and use_b64(b64, len(e.data))):
+        # Scalars are always written in plain form, as the C++ codec writes them
+        if t.array is not None and use_b64(b64, len(e.data)):
             return {"$b64value": array_to_b64(e.data, prim)}
         if t.array is None:
             return scalar_to_json(e.data[0], prim)
@@ -770,8 +771,8 @@ class Codec:
                 inner = self._namedarray_objects(flat, t.base)
             return {"dims": dims, "array": inner}
         flat = e.child("array").data
-        # The threshold counts namedarray elements, not numbers
-        if b64 is True or (t.array is not None and use_b64(b64, len(flat) // k)):
+        # Scalars are always written in plain form. The threshold counts namedarray elements, not numbers
+        if t.array is not None and use_b64(b64, len(flat) // k):
             return {"$b64value": array_to_b64(flat, prim)}
         objs = self._namedarray_objects(flat, t.base)
         return objs[0] if t.array is None else objs

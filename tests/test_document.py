@@ -169,7 +169,7 @@ def test_messages(env, ver, seed):
 
 def test_schema_version(env):
     text = rrjson.dumps(1.0, "double", robdefs=True)
-    assert text.startswith('{"$schema": "https://robotraconteur.com/schemas/json/1.0/robotraconteur.schema.json", ')
+    assert text.startswith('{"$schema":"https://robotraconteur.com/schemas/json/1.0/robotraconteur.schema.json",')
     assert rrjson.load_schema()["$id"] == rrjson.BASE
 
     def doc(uri):

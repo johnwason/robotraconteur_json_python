@@ -49,14 +49,20 @@ s2 = robotraconteur_json.loads(text, "experimental.example.MyStruct")
   `https://robotraconteur.com/schemas/json/` must give a version, `<major>.<minor>/`, of major version 1, and any
   minor version is read (`schema_version(doc)`). Any other `$schema`, such as a generated schema, or none, is read as
   version 1.
-- `b64=True` writes numeric data as `$b64value`. `compact=True` leaves out message fields that are empty.
+- `b64=True` writes numeric and namedarray arrays, and all numeric message element `Data`, as `$b64value`. Other
+  scalars are written in plain form, as the C++ codec writes them. `compact=True` leaves out message fields that are empty.
 - `b64_array_length_threshold=n` writes numeric and namedarray arrays, and numeric message element `Data`, with more
   than `n` elements as `$b64value`, and shorter ones in plain form, so small arrays stay readable and large ones
   compact. A namedarray array counts namedarray elements, and a multidimensional array all its elements. Scalars
-  stay plain. `None` or a negative value, the default, turns it off, and `b64=True` writes everything as
+  stay plain. `None` or a negative value, the default, turns it off, and `b64=True` writes every array as
   `$b64value`. An array that grows past `n` changes form, so a line diff shows all of it changed.
-- `indent` `None` or negative writes one line. `0` writes one element per line with no indentation, for small diffs
-  in version control, and a positive value indents each level by that many spaces. Both end with a newline.
+- `indent` `None` or negative writes one line with no spaces. `0` writes one element per line with no indentation,
+  for small diffs in version control, and a positive value indents each level by that many spaces. Both write
+  `"key": value` and end with a newline.
+- `dumps` writes the same text as the C++ codec (`JsonCodec`) given the same options, so a file in version control
+  does not change when the other codec writes it. Doubles are written as Python's `repr()` writes them (`1.0`,
+  `1e-07`), and singles as the `repr()` of the double nearest their shortest decimal. `tests/test_cross_codec.py`
+  checks this against files the C++ tests write.
 - `robdefs=True` adds `$robotraconteur-robdef` with the service definitions the document needs, including imports
   and the types of varvalues. `loads` registers any of these the node does not already have, so a fresh node can
   read the document.
@@ -112,6 +118,7 @@ The base schema ships in the package as `robotraconteur_json/schemas/robotracont
 | `tests/test_document.py` | `dumps` and `loads` for every type, messages, varvalue roots and embedded robdefs |
 | `tests/test_package.py` | The installed package, its public API, and the bundled schema against the draft |
 | `tests/test_standard_cases.py` | The shared cases of the standard (`schema/tests` of robotraconteur_standards) read by the codec |
+| `tests/test_cross_codec.py` | Documents written by the C++ codec, written again by this codec to the same text |
 
 ## Running
 
@@ -128,6 +135,7 @@ default:
 | `RR_SOURCE` | [robotraconteur](https://github.com/robotraconteur/robotraconteur) | `test/robdef` |
 | `RR_STANDARD_ROBDEF` | [robotraconteur_standard_robdef](https://github.com/robotraconteur/robotraconteur_standard_robdef) | `group1`, `group2` |
 | `RR_STANDARDS` | [robotraconteur_standards](https://github.com/robotraconteur/robotraconteur_standards) | `draft` and `schema/tests`, optional |
+| `RR_CPP_OUTPUT` | A C++ build of robotraconteur, default `../build-noble/test/json_out/xcodec` | Output of the `JsonCodec.CrossCodecFiles` test, optional |
 
 Set the variables, or put them in `local.env`, to use other locations. Service definitions whose imports are missing
 are left out. Without the standards checkout, the check that the bundled schema matches the draft, and the shared

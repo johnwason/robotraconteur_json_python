@@ -19,6 +19,8 @@ ROBDEF_DIRS = os.environ.get("RR_JSON_ROBDEFS", "/robdef/test:/robdef/std1:/robd
 DRAFT_SCHEMA = os.environ.get("RR_JSON_SCHEMA", "/schema/robotraconteur.schema.json")
 # The shared test cases of the standard, schema/tests in the standards repository
 STANDARD_CASES = os.environ.get("RR_JSON_STANDARD_CASES", "/standard-cases")
+# Documents written by the C++ codec's CrossCodecFiles test, in json_out/xcodec of its build directory
+CPP_OUTPUT = os.environ.get("RR_JSON_CPP_OUTPUT", "/cpp-output")
 
 
 def robdef_texts():
