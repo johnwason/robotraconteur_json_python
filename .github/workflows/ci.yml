@@ -14,8 +14,8 @@ jobs:
     name: Build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Build sdist and wheel
@@ -23,7 +23,7 @@ jobs:
           python -m pip install --upgrade build twine
           python -m build
           python -m twine check dist/*
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
@@ -43,21 +43,21 @@ jobs:
           - { os: windows-latest, python: "3.12" }
           - { os: macos-latest, python: "3.12" }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Service definitions used by the tests
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: robotraconteur/robotraconteur
           path: deps/robotraconteur
           sparse-checkout: test/robdef
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: robotraconteur/robotraconteur_standard_robdef
           path: deps/robotraconteur_standard_robdef
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist
