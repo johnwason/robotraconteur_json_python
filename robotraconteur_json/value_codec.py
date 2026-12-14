@@ -400,8 +400,11 @@ class Codec:
             if t.container == "list":
                 if not isinstance(v, list):
                     raise CodecError(path, "expected a list")
-                return Element(108, [self._numbered(self._decode(x, item, f"{path}[{i}]", False), i)
-                                     for i, x in enumerate(v)])
+                # A loop, not a comprehension: before Python 3.12 a comprehension adds a stack frame to each level
+                items = []
+                for i, x in enumerate(v):
+                    items.append(self._numbered(self._decode(x, item, f"{path}[{i}]", False), i))
+                return Element(108, items)
             if not isinstance(v, dict):
                 raise CodecError(path, "expected an object for a map")
             items = []
@@ -673,11 +676,17 @@ class Codec:
             if e.type == 0:
                 return None
             item = t.item()
+            # Loops, not comprehensions: before Python 3.12 a comprehension adds a stack frame to each level
             if t.container == "list":
-                return [self._encode(c, item, b64, False, f"{path}[{i}]") for i, c in enumerate(e.data)]
-            if t.container == "map_int32":
-                return {str(self._index(c)): self._encode(c, item, b64, False, path) for c in e.data}
-            return {escape_key(c.name): self._encode(c, item, b64, False, path) for c in e.data}
+                out = []
+                for i, c in enumerate(e.data):
+                    out.append(self._encode(c, item, b64, False, f"{path}[{i}]"))
+                return out
+            out = {}
+            for c in e.data:
+                key = str(self._index(c)) if t.container == "map_int32" else escape_key(c.name)
+                out[key] = self._encode(c, item, b64, False, path)
+            return out
 
         kind = self.kind(t, path)
         if kind == "string":
@@ -703,7 +712,10 @@ class Codec:
 
     def _encode_fields(self, children, name, b64, in_pod):
         by_name = {c.name: c for c in children}
-        return {f: self._encode(by_name[f], ft, b64, in_pod, f) for f, ft in self.reg.get(name).fields}
+        out = {}
+        for f, ft in self.reg.get(name).fields:
+            out[f] = self._encode(by_name[f], ft, b64, in_pod, f)
+        return out
 
     def _encode_numeric(self, e, t, b64, in_pod):
         prim = t.base

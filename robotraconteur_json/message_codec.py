@@ -154,7 +154,11 @@ def _element_to_json(e: Element, b64, compact):
     if not compact and element_reader_flags(j) != flags:
         j = {"ElementFlags": flags, **j}
     if e.type in NESTED:
-        j["Data"] = [_element_to_json(c, b64, compact) for c in e.data]
+        # A loop, not a comprehension: before Python 3.12 a comprehension adds a stack frame to each level
+        data = []
+        for c in e.data:
+            data.append(_element_to_json(c, b64, compact))
+        j["Data"] = data
     elif e.type == 0:
         j["Data"] = None
     elif e.type == 11:
@@ -193,7 +197,11 @@ def _element_data(t, d, path):
     if t in NESTED:
         if not isinstance(d, list):
             raise CodecError(path, "expected a list of elements")
-        return [_element_from_json(c, f"{path}[{i}]") for i, c in enumerate(d)]
+        # A loop, not a comprehension: before Python 3.12 a comprehension adds a stack frame to each level
+        out = []
+        for i, c in enumerate(d):
+            out.append(_element_from_json(c, f"{path}[{i}]"))
+        return out
     if t == 0:
         if d is not None:
             raise CodecError(path, "void Data must be null")

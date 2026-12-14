@@ -261,8 +261,12 @@ def json_depth(x):
 def test_depth_limit(env):
     ok = nested_lists(512)
     assert json_depth(ok) == 512
-    rrjson.decode(ok)
+    v = rrjson.decode(ok)
     rrjson.loads(json.dumps(ok))
+    # Encoding the deepest allowed value gives the same JSON
+    out = json.loads(rrjson.dumps(v, "varvalue{list}"))
+    out.pop("$schema", None)
+    assert out == ok
     deep = nested_lists(514)
     assert json_depth(deep) == 514
     with pytest.raises(rrjson.CodecError, match="nested"):
